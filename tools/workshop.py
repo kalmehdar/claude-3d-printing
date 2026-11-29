@@ -1534,8 +1534,10 @@ def spool_mismatch(name, printer_type):
     the printer's screen without New spool leaves grams and open days counting the old one (29 Nov: T0/T1). Mirrors
     spoolMismatch in workshop.html."""
     said = re.search(r"\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b", str(name or "").upper())
-    t = str(printer_type or "").upper()
-    return said.group(1) if said and t and not t.startswith(said.group(1)) else ""
+    t = re.sub(r"^NYLON", "PA", str(printer_type or "").upper())
+    if not said or not t or t == "NONE":   # NONE: no type set on the printer, nothing to compare
+        return ""
+    return "" if t.startswith(said.group(1).replace("NYLON", "PA")) else said.group(1)
 
 
 def spool_notes(heads, types, now=None):

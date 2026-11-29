@@ -22,6 +22,7 @@ data["T0"]["dried"] = now - 8 * DAY
 assert "since it was dried" in w.damp_heads(meta, data, now=now)[0]
 assert w.damp_heads({"filament_type": "PETG", "filament_weight": [20.0]}, {}, now=now) == [], "no spool recorded: not judged"
 assert w.spool_mismatch("SUNLU PETG white", "PLA") == "PETG" and w.spool_mismatch("PETG", "PETG") == ""
+assert w.spool_mismatch("Generic PLA", "NONE") == "" and w.spool_mismatch("Nylon white", "PA") == "" and w.spool_mismatch("PA12", "NYLON") == ""
 assert w.spool_mismatch("Generic", "PLA") == "" and w.spool_mismatch("PLA+ white", "PLA") == "" and w.spool_mismatch("PA12", "PA12-CF") == ""
 n = w.spool_notes({"T0": {"spool": "SUNLU PETG white", "start_g": 1000, "used_g": 300, "since": now - 9 * DAY},
                    "T1": {"spool": "PETG black", "start_g": 1000, "used_g": 0, "since": now - 9 * DAY},

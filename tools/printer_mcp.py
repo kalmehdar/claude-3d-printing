@@ -136,7 +136,7 @@ def t_status(_):
         left = workshop.spool_notes(http("GET", "/api/spools").get("heads", {}), tc.get("filament_type") or [])
         if left:
             lines.append("Spools: " + "; ".join(left))
-    except (RuntimeError, KeyError, ValueError):
+    except (RuntimeError, KeyError, ValueError, TypeError):   # TypeError: a record with no start weight leaves the line out
         pass
     if ps.get("message"):
         lines.append("Message: " + ps["message"])
