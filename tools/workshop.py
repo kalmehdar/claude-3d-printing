@@ -1503,7 +1503,7 @@ SPOOLS = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", 
 LOW_G = 200   # warn when a spool drops under this (Almehdar register: flag a reorder under 200 g)
 
 
-SPOOL_LOCK = __import__("threading").RLock()   # spools.json is changed by page presses and by the watcher at a print's end
+SPOOL_LOCK = _threading.Lock()   # spools.json is changed by page presses and by the watcher at a print's end
 
 
 def spools(data=None):
@@ -2450,18 +2450,18 @@ def _printing():
 
 def _purge_worker():
     while True:
+        printing = _printing()   # a network ask: never while holding the lock page requests also take
         with _purge_lock:
-            if not _purge["todo"]:
-                _purge["busy"] = False
-                return
-            if _printing():   # the U1's Moonraker is serving the print: leave the queue, the next page ask after it ends restarts it
-                _purge["todo"].clear()
+            if not _purge["todo"] or printing:   # while printing the U1's Moonraker serves the print: drop the queue,
+                _purge["todo"].clear()           # the next page ask after the print queues the files again
                 _purge["busy"] = False
                 return
             file, modified, meta = _purge["todo"].pop(0)
         try:   # one file at a time: some are 90 MB
             purge_grams(file, modified, meta, read=moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(file), timeout=600))
-        except Exception as e:   # anything (a cut-short download, an odd file) marks that file, never stops the worker
+        except OSError as e:   # a dropped or cut-short download: not the file's fault, so it is asked for again later
+            print(f"purge count for {file} interrupted: {e}", flush=True)
+        except Exception as e:   # an odd file: marked so it is not downloaded again, and the worker carries on
             _purge["failed"].add((file, modified))
             print(f"purge count for {file} failed: {e}", flush=True)
 
