@@ -2353,7 +2353,7 @@ PROXY_OK = {
             "/server/files/list", "/server/files/metadata", "/server/files/gcodes/", "/server/files/timelapse/", "/server/gcode_store"),
     "POST": ("/printer/print/start", "/printer/print/pause", "/printer/print/cancel",   # resume only via /api/control (its checks)
              "/printer/gcode/script", "/server/job_queue/job", "/server/job_queue/start", "/server/job_queue/pause",
-             "/server/files/upload"),
+             "/server/job_queue/jump", "/server/files/upload"),
     "DELETE": ("/server/files/gcodes/", "/server/job_queue/job"),
 }
 
@@ -2718,8 +2718,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """(what, detail) for the activity log when a request changes something on the printer, else None."""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
         one = lambda k: (q.get(k) or [""])[0]
-        if self.command == "POST" and path.startswith("/server/job_queue/job") and one("reset").lower() == "true":
-            return "reordered the queue", one("filenames")
+        if self.command == "POST" and path.startswith("/server/job_queue/jump"):
+            return "moved to the front of the queue", one("job_id")
         if self.command == "POST":
             for key, what in (("/printer/print/start", "started"), ("/printer/print/pause", "paused"), ("/printer/print/resume", "resumed"),
                               ("/printer/print/cancel", "cancelled"), ("/server/job_queue/job", "queued"), ("/server/job_queue/pause", "held the queue"),

@@ -129,6 +129,7 @@ _out = _talk(b"GET /api/does-not-exist HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Le
 assert _out.count(b"HTTP/1.") == 1, "a body left unread must not become the next request"
 _srv.shutdown()
 describe = next(v for v in vars(w).values() if isinstance(v, type) and hasattr(v, "describe")).describe
-assert describe(Req("POST"), "/server/job_queue/job?reset=true&filenames=b.gcode,a.gcode") == ("reordered the queue", "b.gcode,a.gcode")
+assert describe(Req("POST"), "/server/job_queue/jump?job_id=0000000002") == ("moved to the front of the queue", "0000000002")
+assert any(p.startswith("/server/job_queue/jump") for p in w.PROXY_OK["POST"]) and guard(Req("POST"), "/server/job_queue/jump?job_id=2") is None
 assert describe(Req("POST"), "/server/job_queue/job?filenames=a.gcode") == ("queued", "a.gcode")
 print("smuggled request check passed")
