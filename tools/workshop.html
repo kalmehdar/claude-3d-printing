@@ -1673,7 +1673,8 @@ function renderBanner() {
       chk ? `Claude's look: <b>${esc(chk.quality)}</b>${chk.flaws && chk.flaws.length ? " (" + esc(chk.flaws.join(", ").replace(/_/g, " ")) + ")" : ""}. ${esc(chk.reason || "")}` : ""].filter(Boolean).join("<br>")}</div></div>` : "";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
   if (!text && !sub) { b.hidden = true; return; }
-  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  b.hidden = false; b.className = "banner " + cls; const html = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  if (b._html !== html) { b.innerHTML = html; b._html = html; }   // unchanged: keep the nodes, so the finished photo does not reload every poll
   if (showMaint) $("#maintGo").onclick = () => { go("printer"); setTimeout(() => $("#maintCard").scrollIntoView({behavior: "smooth", block: "start"}), 100); };
   if (idle && S.plate) $("#plateSw").onclick = async () => { try { S.plate = (await post("/api/plate", {plate: other})).plate; toast(`The ${S.plate} plate is on`); render(); } catch (e) { toast(e.message, true); } };
   if (takeOff) $("#tookOff").onclick = async () => { try { S.bed = await post("/api/bed"); toast("Bed marked clear"); render(); } catch (e) { toast(e.message, true); } };
@@ -1683,8 +1684,9 @@ async function loadDone(file) {
   S.done = {file, t: Date.now(), rec: S.done && S.done.file === file ? S.done.rec : null, chk: S.done && S.done.file === file ? S.done.chk : null};
   const [h, pc] = await Promise.all([api("/api/history?limit=3").catch(() => []), api("/api/photo-checks").catch(() => ({checks: []}))]);
   if (!S.done || S.done.file !== file) return;
-  S.done.rec = (h || []).find(r => r.file === file && r.result === "done") || null;
-  S.done.chk = (pc.checks || []).find(c => c.final && c.quality && c.file === file) || null;
+  const last = (h || []).find(r => r.file === file);   // the newest run of this file: a cancelled reprint must not show the earlier good run
+  S.done.rec = last && last.result === "done" ? last : null;
+  S.done.chk = S.done.rec ? (pc.checks || []).find(c => c.final && c.quality && c.file === file && c.t >= (S.done.rec.start || 0)) || null : null;
   renderBanner();
 }
 /* ---------- layer photos (saved by printer.py watch) ---------- */
