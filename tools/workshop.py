@@ -297,9 +297,11 @@ def loaded_heads():
 ADVICE = [   # printer messages seen on the U1, and what the person should do about them
     (r"failed to return to park position|malfunction after parking", "A head did not go back into its dock after a tool change, so the printer stopped it. Look at the camera and the printer's screen before resuming: plastic caught on that head or its dock keeps it from parking."),
     (r"filament runout", "A head ran out of filament, or its new spool is only parked at the feeder. Load it from the printer's screen, then cancel and restart the print."),
+    (r"load_feeding.*wheel_speed|wheel_speed.*load_feeding", "The feeder could not pull the filament in while loading. Cut the end clean at an angle, check it is not tangled or caught on the spool, then load that head again from the printer's screen."),
     (r"state mismatch|unload_fail|load_fail", "A feeder is in an unexpected state. Check that head on the printer's screen."),
     (r"Probe samples exceed tolerance", "The bed probe got uneven readings, often from something on the plate. Check the bed is clear."),
     (r"auto feeding batch has not yet begun", "A feed step was sent outside a batch; harmless."),
+    (r"SpoolLink: .*no spool found for card", "That head read a spool's RFID card that Spoolman has no spool for. Printing carries on; to track its grams, add the card number to that spool in Spoolman."),
     (r"heater .* not heating|thermal runaway|Heater .* not heating", "A heater fault: switch the printer off and check it before printing again."),
 ]
 
@@ -319,6 +321,44 @@ _alerts = []        # every warning seen, oldest first; the printer's own consol
 
 
 _scanned = [0.0]   # when the console was last read for warnings
+IDLE_HEAT_MIN = 30   # minutes a heater may hold a target with nothing printing before Workshop says so
+_idle_heat = {}      # heater -> when its target went on while idle, or "told" once the warning went out
+
+
+def idle_heat(s, now, since=_idle_heat, minutes=IDLE_HEAT_MIN):
+    """Heaters holding a target while nothing prints, past the limit: [(name, target, minutes)], each once per stretch.
+    Only tells: it never switches a heater off (someone may be loading filament or preheating on the printer's screen)."""
+    busy = s.get("state") in ("printing", "paused")
+    temps = {"bed": s.get("bed") or ""} | {("T" + (k[8:] or "0")): v for k, v in (s.get("heads") or {}).items()}
+    out = []
+    for name, v in temps.items():
+        try:
+            target = float(v.split()[0].split("/")[1])
+        except (IndexError, ValueError):
+            target = 0
+        if busy or target <= 0:
+            since.pop(name, None)
+            continue
+        start = since.setdefault(name, now)
+        if start != "told" and now - start >= minutes * 60:
+            since[name] = "told"
+            out.append((name, int(target), int((now - start) // 60)))
+    return out
+
+
+def warn_idle_heat(s):
+    import printer
+    for name, target, mins in idle_heat(s, time.time()):
+        text = f"{name} has been held at {target}\u00b0 for {mins} min with nothing printing"
+        a = {"t": time.time(), "text": text, "advice": "If nobody is loading filament or about to print, press Heaters off on the Printer tab.", "kind": "idle_heat"}
+        _alerts.append(a)
+        try:
+            with open(ALERT_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(a) + "\n")
+        except OSError:
+            pass
+        record(f"warned: {text}", who="Workshop")
+        printer.push("Heater left on", text + ". " + a["advice"], "warn", click=CFG.get("url"))
 
 
 def scan_alerts():
@@ -381,6 +421,7 @@ def watch_alerts():
         remember_z()   # the bed's last known Z, so it can come up to the camera later without homing
         try:   # a photo per layer while printing, whoever started the job (the page's Layer photos card)
             s = printer.status()
+            warn_idle_heat(s)
             if prev and s["state"] != prev:
                 alert_change(prev, s, was)
             if prev is None:
@@ -866,15 +907,15 @@ def look_at_photo(jpg, layer, plan=None, prompt=None, schema=None, before=None):
 FINISH_PROMPT = """This photo is from the camera inside a Snapmaker U1 3D printer, taken at the last layer of the print {file}, as it finished.
 The camera sits low at the front, at bed level, so it sees the part from the side; glare, the dark textured plate, parked
 tool heads and the white tool head are normal. Judge only what you can see of the finished part:
-- quality: good (nothing wrong you can see), flaws (it finished but shows faults) or failed (spaghetti, a fallen or
-  half-printed part, a large mess)
+- quality: good (you can see the part and nothing is wrong), flaws (it finished but shows faults), failed (spaghetti,
+  a fallen or half-printed part, a large mess) or unclear (you cannot see enough of the part to judge it)
 - flaws: any of stringing, warping (corners lifted), layer_shift, blobs, poor_bridging (sagging overhangs or bridges),
   incomplete, other; empty when good
 - reason: one or two plain sentences on what you see
 - advice: one sentence on what to change next time (a slicer setting, a check, or nothing)
-When the view is unclear, say good and say so in the reason."""
+When you cannot see enough of the part to judge it, say unclear, never good: good tells the family the part is fine."""
 FINISH_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["quality", "flaws", "reason", "advice"],
-                 "properties": {"quality": {"type": "string", "enum": ["good", "flaws", "failed"]},
+                 "properties": {"quality": {"type": "string", "enum": ["good", "flaws", "failed", "unclear"]},
                                 "flaws": {"type": "array", "items": {"type": "string", "enum": ["stringing", "warping", "layer_shift", "blobs",
                                                                                                 "poor_bridging", "incomplete", "other"]}},
                                 "reason": {"type": "string"}, "advice": {"type": "string"}}}
@@ -916,10 +957,10 @@ def finish_look(file, wait=20):
         row.update(v)
         flaws = ", ".join(f.replace("_", " ") for f in v["flaws"])
         record(f"looked at the finished print: {v['quality']}" + (f" ({flaws})" if flaws else ""), file, who="photo watch")
-        if v["quality"] != "good":
+        if v["quality"] in ("flaws", "failed"):   # unclear is the camera's limit, not a fault: no doctor
             print_doctor(file, f"the finished part looked {v['quality']}" + (f" ({flaws})" if flaws else "") + f": {v['reason']}")
         printer.push(f"Claude's look: {v['quality']}" + (f", {flaws}" if flaws else ""), f"{os.path.basename(file or '')}. {v['reason']} {v['advice']}".strip(),
-                     {"good": "good", "flaws": "warn", "failed": "bad"}[v["quality"]], click=CFG.get("url"))
+                     {"good": "good", "flaws": "warn", "failed": "bad"}.get(v["quality"], "info"), click=CFG.get("url"))
     except (OSError, ValueError, KeyError, StopIteration) as e:
         row["error"] = "finished-print look: " + str(e)[:180]
     with open(PHOTO_LOG, "a", encoding="utf-8") as f:

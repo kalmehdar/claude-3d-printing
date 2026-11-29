@@ -1599,9 +1599,13 @@ $("#frPlay").onclick = () => { openSheet(runName(FR.job), `<video src="${esc(FR.
 async function loadAlerts() {
   try { ALERTS = await api("/api/alerts"); } catch (e) { return; }
   const ps = S.status?.print_stats, since = ps && (ps.state === "printing" || ps.state === "paused") ? Date.now() / 1000 - (ps.total_duration || 0) : 0;
-  const recent = ALERTS.filter(a => Date.now() / 1000 - a.t < 3600 && a.t >= since).slice(0, 3);   // the last hour, and only this print's while one runs
+  const hour = ALERTS.filter(a => Date.now() / 1000 - a.t < 3600 && a.t >= since);   // the last hour, and only this print's while one runs
+  const same = a => a.text.replace(/\b[0-9A-F]{6,}\b/g, "#").replace(/\bE\d\b/g, "E#");   // the same warning for another card or head counts as a repeat
+  const groups = [];
+  for (const a of hour) { const g = groups.find(x => same(x.a) === same(a)); g ? g.n++ : groups.push({a, n: 1}); }   // newest first, so each group keeps its newest
+  const recent = groups.slice(0, 3);
   $("#alertsCard").hidden = !recent.length;
-  $("#alerts").innerHTML = recent.map(a => `<div class="alert"><b>${esc(a.text)}</b><span>${clock(new Date(a.t * 1000))}${a.advice ? " · " + esc(a.advice) : ""}</span></div>`).join("");
+  $("#alerts").innerHTML = recent.map(({a, n}) => `<div class="alert"><b>${esc(a.text)}</b><span>${clock(new Date(a.t * 1000))}${n > 1 ? ` · ${n} times in the last hour` : ""}${a.advice ? " · " + esc(a.advice) : ""}</span></div>`).join("");
 }
 /* The feed in plain words: raw printer commands read as what they did, back-to-back light or speed changes by one
    person fold into the newest one, "via Workshop" (the usual way) is left out, and six rows show until "Show all". */
