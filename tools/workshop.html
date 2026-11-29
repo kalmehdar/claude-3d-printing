@@ -167,6 +167,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
+.slot .tip{font:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 .slot .dry{margin-left:6px;color:var(--dim)}.slot .dry.damp{color:var(--warn)}
 .ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
 .hdots{display:inline-flex;gap:3px;align-items:center}.hdots i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5)}
@@ -730,6 +731,7 @@ function closeSheet() { if (sheet.open) sheet.close(); }
 sheet.addEventListener("close", () => { if (onSheetClose) { onSheetClose(); onSheetClose = null; } });
 $("#sheetClose").onclick = closeSheet;
 sheet.addEventListener("click", e => { if (e.target === sheet) closeSheet(); });
+document.addEventListener("click", e => { const t = e.target.closest("button.tip[data-tip]"); if (t) openSheet(t.textContent, `<p>${esc(t.dataset.tip)}</p>`); });   // hints a phone cannot hover
 
 /* ---------- live status ---------- */
 const Q = ["fan", "fan_generic%20cavity_fan", "fan_generic%20exhaust_fan", "fan_generic%20circulation_fan", "adc_current_sensor%20I_AD", "temperature_sensor%20cavity", "print_stats", "display_status", "heater_bed", "extruder", "extruder1", "extruder2", "extruder3", "print_task_config", "led%20cavity_led", "webhooks", "filament_feed%20left", "filament_feed%20right", "gcode_move", "gcode_macro%20SET_PRINT_STATS_INFO", "virtual_sdcard", "pause_resume", "machine_state_manager", "defect_detection"];
@@ -862,7 +864,7 @@ function render() {
     const dry = sp && !odd ? dryness(sp, (tc.filament_type || [])[i]) : null;
     const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm${odd ? "" : " ghost"}" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
-      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? `<span class="state ${fs.cls}">${esc(fs.word)}</span>` : ""}${odd ? `<span class="dry damp" title="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</span>` : ""}${dry ? `<span class="dry${dry.damp ? " damp" : ""}" title="${esc(dry.tip)}">${esc(dry.word)}</span>` : ""}</small></div>
+      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
       <span class="hg${sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
       ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>`; }).join("");
@@ -1637,6 +1639,8 @@ function welcome(force) {
 $("#pushHide").onclick = () => { try { localStorage.setItem("workshop-push-done", "1"); } catch (e) {} $("#pushCard").hidden = true; };
 const FEED = {load_finish: ["in", "In the head"], preload_finish: ["parked", "Parked at feeder"], unload_finish: ["empty", "Empty"],
   load_flushing: ["parked", "Loading..."], unload_fail: ["parked", "Unload failed"], load_fail: ["parked", "Load failed"]};
+const FEED_TIP = {parked: "The filament sits at the feeder but not in the head, so a print that needs this head stops. Press Load (when nothing is printing), or load it from the printer's screen. If it says failed, cut the end clean at an angle and try again.",
+  empty: "No filament in this head. Put a spool on the back, feed the end in until the feeder grabs it, then press New spool here with its weight."};
 function feedState(i) {
   const s = S.status || {}, ch = (s["filament_feed left"] || {})["extruder" + i] || (s["filament_feed right"] || {})["extruder" + i];
   if (!ch) return null;
