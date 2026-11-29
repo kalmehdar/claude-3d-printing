@@ -433,7 +433,7 @@ def rehome_3mf(path, tmp, heads, substitute=False, materials=None):
         # the material most heads hold (PETG on 3 of 4 on 24 Nov): the model's colours go there first, leaving an odd head
         # out (T3's PLA, kept for support contact). The project's own filament types are its author's printer, not ours.
         kinds = [(m or "").lower().split("-")[0] for m in materials or []]
-        main = max(set(kinds), key=kinds.count) if kinds else ""
+        main = max(kinds, key=lambda k: (kinds.count(k), -kinds.index(k))) if kinds else ""   # a tie (2 PETG, 2 PLA on 29 Nov) goes to the material listed first, not to set order
         states, missing = {}, []
         for k, c in enumerate(cols, 1):
             same = [h if h and kinds and kinds[i] == main else None for i, h in enumerate(heads)]
@@ -467,10 +467,37 @@ def rehome_3mf(path, tmp, heads, substitute=False, materials=None):
     return dst, carried, [(c, states[k] - 1) for k, c in enumerate(cols, 1) if k in used]
 
 
-def flatten_3mf(path, tmp, centre):
+def painted(path):
+    """True when any triangle in a 3MF carries painted colour (paint_color), which only a rehomed project keeps."""
+    with zipfile.ZipFile(path) as z:
+        return any(b'paint_color="' in z.read(n) for n in z.namelist() if n.lower().endswith(".model"))
+
+
+def parts_project(path, tmp, centre, heads, kept):
+    """A foreign 3MF whose colours are whole parts, rebuilt as a clean project: each part's mesh in place (flatten_3mf),
+    on the head rehome_3mf chose for its colour. kept: rehome_3mf's [(model colour, head index)]."""
+    import make_3mf
+    with zipfile.ZipFile(path) as z:
+        cols = json.loads(z.read("Metadata/project_settings.config")).get("filament_colour") or ["#808080"]
+    head_of = {c.lower(): h for c, h in kept}
+    parts = []
+    for n, (stl, k) in enumerate(flatten_3mf(path, tmp, centre, split=True), 1):
+        h = head_of.get(cols[min(k, len(cols)) - 1].lower(), 0)
+        parts.append((f"part {n}", stl, heads[h]))
+    data, _ = make_3mf.build(parts, os.path.splitext(os.path.basename(path))[0], round(2 * centre[0]), heads=heads)
+    dst = os.path.join(tmp, "parts-" + os.path.basename(path))
+    open(dst, "wb").write(data)
+    return dst
+
+
+def flatten_3mf(path, tmp, centre, split=False):
     """One binary STL of everything on a 3MF's build plate, laid out as its author placed it, centred on `centre` (x, y)
     and dropped to z=0. For projects saved for another printer: OrcaSlicer applies their printer settings and fails
-    (22 Nov 2026: two Bambu A1 projects, one 'run found error', one segfault). Colours per part are not kept."""
+    (22 Nov 2026: two Bambu A1 projects, one 'run found error', one segfault). Colours per part are not kept.
+    split=True: one STL per part instead, still in place relative to each other, as [(stl path, filament number)]
+    with each part's filament from Metadata/model_settings.config (the part's, else its object's, else 1). The mesh
+    transforms are the truth: a Bambu A1 project's model_settings matrices can disagree with them (29 Nov 2026, the MW017
+    tool box: doubled offsets put it off the U1's bed and the rehomed project failed with 'run found error')."""
     import struct
     import xml.etree.ElementTree as ET
     core, prod = "{http://schemas.microsoft.com/3dmanufacturing/core/2015/02}", "{http://schemas.microsoft.com/3dmanufacturing/production/2015/06}"
@@ -486,9 +513,25 @@ def flatten_3mf(path, tmp, centre):
 
     with zipfile.ZipFile(path) as z:
         docs = {"/" + n: ET.fromstring(z.read(n)) for n in z.namelist() if n.lower().endswith(".model")}
-    tris = []
+        try:
+            cfg = ET.fromstring(z.read("Metadata/model_settings.config"))
+        except (KeyError, ET.ParseError):
+            cfg = None
+    tris, groups, key = [], {}, [None]
 
-    def emit(doc, oid, m, depth=0):
+    def filament(oid, part):
+        o = next((x for x in (cfg.iter("object") if cfg is not None else []) if x.get("id") == oid), None)
+        if o is None:
+            return 1
+        own = {m.get("key"): m.get("value") for m in o.findall("metadata")}
+        parts = o.findall("part")
+        if part is not None and part < len(parts):
+            v = {m.get("key"): m.get("value") for m in parts[part].findall("metadata")}.get("extruder")
+            if v and v.isdigit():
+                return int(v)
+        return int(own["extruder"]) if (own.get("extruder") or "").isdigit() else 1
+
+    def emit(doc, oid, m, depth=0, top=None):
         if depth > 8 or doc not in docs:
             return
         o = next((x for x in docs[doc].iter(core + "object") if x.get("id") == oid), None)
@@ -500,14 +543,17 @@ def flatten_3mf(path, tmp, centre):
             for e in mesh.find(core + "vertices"):
                 x, y, zz = float(e.get("x")), float(e.get("y")), float(e.get("z"))
                 v.append((x * m[0] + y * m[3] + zz * m[6] + m[9], x * m[1] + y * m[4] + zz * m[7] + m[10], x * m[2] + y * m[5] + zz * m[8] + m[11]))
-            tris.extend((v[int(t.get("v1"))], v[int(t.get("v2"))], v[int(t.get("v3"))]) for t in mesh.find(core + "triangles"))
+            new = [(v[int(t.get("v1"))], v[int(t.get("v2"))], v[int(t.get("v3"))]) for t in mesh.find(core + "triangles")]
+            tris.extend(new)
+            groups.setdefault(key[0] if top is None else (key[0][0], top, key[0][2]), []).extend(new)
         comps = o.find(core + "components")
-        for c in (comps if comps is not None else []):
-            emit(c.get(prod + "path") or doc, c.get("objectid"), mul(mat(c.get("transform")), m), depth + 1)
+        for i, c in enumerate(comps if comps is not None else []):
+            emit(c.get(prod + "path") or doc, c.get("objectid"), mul(mat(c.get("transform")), m), depth + 1, i if depth == 0 else top)
 
     root = "/3D/3dmodel.model"
     build = docs[root].find(core + "build") if root in docs else None
-    for item in (build if build is not None else []):
+    for n, item in enumerate(build if build is not None else []):
+        key[0] = (item.get("objectid"), None, n)
         emit(root, item.get("objectid"), mat(item.get("transform")))
     if not tris:
         sys.exit(f"{os.path.basename(path)}: no shapes on its build plate")
@@ -515,12 +561,17 @@ def flatten_3mf(path, tmp, centre):
     dx = centre[0] - (max(p[0] for p in pts) + min(p[0] for p in pts)) / 2
     dy = centre[1] - (max(p[1] for p in pts) + min(p[1] for p in pts)) / 2
     dz = -min(p[2] for p in pts)
-    dst = os.path.join(tmp, os.path.splitext(os.path.basename(path))[0] + ".stl")
-    with open(dst, "wb") as f:
-        f.write(b"\0" * 80 + struct.pack("<I", len(tris)))
-        for t in tris:
-            f.write(struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", p[0] + dx, p[1] + dy, p[2] + dz) for p in t) + b"\0\0")
-    return dst
+
+    def write(dst, ts):
+        with open(dst, "wb") as f:
+            f.write(b"\0" * 80 + struct.pack("<I", len(ts)))
+            for t in ts:
+                f.write(struct.pack("<3f", 0, 0, 0) + b"".join(struct.pack("<3f", p[0] + dx, p[1] + dy, p[2] + dz) for p in t) + b"\0\0")
+        return dst
+    stem = os.path.join(tmp, os.path.splitext(os.path.basename(path))[0])
+    if not split:
+        return write(stem + ".stl", tris)
+    return [(write(f"{stem}-part{n + 1}.stl", ts), filament(k[0], k[1])) for n, (k, ts) in enumerate(groups.items())]
 
 
 def slice_(models, printer, preset="standard", material="", sets=(), out=None, timeout=900, heads=None, substitute=False):
@@ -544,6 +595,8 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
             if m.lower().endswith(".3mf") and made_for(m) and made_for(m).lower() != own:
                 if heads:   # a tool changer that reports its colours: keep the model's colours and supports
                     models[i], c, k = rehome_3mf(m, tmp, heads, substitute, [x.strip() for x in material.split(",")] if material else None)
+                    if not painted(m):   # whole-part colours: rebuild from the meshes, which a foreign project places right
+                        models[i] = parts_project(m, tmp, centre, heads, k)
                     carried.update(c)
                     kept += k
                     continue
@@ -738,6 +791,8 @@ def main():
         s.add_argument("--set", nargs="*", default=[], metavar="NAME=VALUE")
         s.add_argument("--out")
         s.add_argument("--json", action="store_true", help="print the summary as JSON")
+        s.add_argument("--heads", default="", help="the colour on each head of a tool changer, in head order, '-' for an "
+                       "empty head: #F2F2F0,#1C1C1C,-,#080A0D. A project saved for another printer then keeps its colours")
     am = sub.add_parser("add-material")
     am.add_argument("system_name")
     am.add_argument("--printer", required=True)
@@ -788,7 +843,8 @@ def main():
             for k in sorted(k for k in keys if a.word in k):
                 print(f"  {k}")
     elif a.cmd in ("slice", "open"):
-        s = slice_(a.models, a.printer, a.preset, a.material, a.set, a.out)
+        heads = [None if h.strip() in ("", "-") else h.strip() for h in a.heads.split(",")] if a.heads else None
+        s = slice_(a.models, a.printer, a.preset, a.material, a.set, a.out, heads=heads)
         print(json.dumps(s, indent=1)) if a.json else report(s)
         if "error" in s:
             sys.exit(1)
