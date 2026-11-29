@@ -249,7 +249,7 @@ def fake_mr(state, homed, height=40):
         return R(b"{}")
     return m, sent
 workshop.moonraker, sent = fake_mr("complete", "")
-assert workshop.view_bed() == {"z": 60, "homed": True} and [c for c in sent if not c.startswith("/")] == ["G28", "G90", "G1 Z60.0 F900"], sent
+assert workshop.view_bed() == {"z": 60, "homed": True} and [c for c in sent if not c.startswith("/")] == ["G28", "G90", "G1 Z60.0 F900", "M400"], sent   # M400 since #60: the photo waits for the bed
 workshop.moonraker, sent = fake_mr("standby", "xyz")
 assert workshop.view_bed(100) == {"z": 120, "homed": False} and "G28" not in sent
 workshop.moonraker, sent = fake_mr("printing", "xyz")
