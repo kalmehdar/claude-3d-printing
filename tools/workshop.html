@@ -1060,7 +1060,7 @@ async function loadQueue() {
   loadPlan();
   loadRequests();
   try {
-    const q = await api(M("/server/job_queue/status")); S.queue = q.queued_jobs || [];
+    const q = await api(M("/server/job_queue/status")); S.queue = q.queued_jobs || []; S.qState = q.queue_state;
     const qc = $("#qCount"); qc.textContent = S.queue.length; qc.hidden = !S.queue.length;
     $("#qState").textContent = `${q.queue_state === "ready" ? "Running" : q.queue_state === "paused" ? "On hold" : q.queue_state} · ${S.queue.length} job${S.queue.length === 1 ? "" : "s"}`;
     $("#qStart").hidden = q.queue_state === "ready" || !S.queue.length; $("#qPause").hidden = q.queue_state !== "ready";
@@ -1074,13 +1074,17 @@ async function loadQueue() {
           ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : "") : ""],
           ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
           ["Added", day(j.time_added)]]),
-        acts: `<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
+        acts: `${i && S.qState !== "ready" && !S.queue.some(x => x.filename.includes(",")) ? `<button class="btn sm" data-up="${i}">Move up</button>` : ""}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
       : `<div class="empty">Nothing waiting. Add jobs from <a href="#files" onclick="go('files');return false">Files</a> or <a href="#designs" onclick="go('designs');return false">Designs</a>.</div>`;
   } catch (e) { toast(e.message, true); }
 }
 $("#qList").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.prev) return previewGcode(b.dataset.prev);
+  if (b.dataset.up) {   // Moonraker has no move: the same files again in the new order, replacing the queue (reset), only while it is held
+    const names = S.queue.map(j => j.filename), i = +b.dataset.up; [names[i - 1], names[i]] = [names[i], names[i - 1]];
+    try { await post(M("/server/job_queue/job?reset=true&filenames=" + names.map(enc).join(","))); toast("Moved up"); loadQueue(); } catch (err) { toast(err.message, true); }
+    return; }
   if (b.dataset.rm) { try { await api(M("/server/job_queue/job?job_ids=" + enc(b.dataset.rm)), {method: "DELETE"}); toast("Removed from queue"); loadQueue(); } catch (err) { toast(err.message, true); } }
 });
 $("#qStart").onclick = () => bedCheck(null, true);
