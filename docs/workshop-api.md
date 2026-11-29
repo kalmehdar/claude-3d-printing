@@ -38,6 +38,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/activity` | who did what, newest first |
 | `/api/alerts` | the printer's recent warnings, with advice |
 | `/api/designs` | every design on the benches, with real slicer time and grams |
+| `/api/meta?f=a.gcode&f=b.gcode` | each file's slicer metadata, plus `purge_g` and `purge_by_head`: grams into the prime tower, counted from the G-code once per file version (`purge_pending` while it is being counted) |
 | `/api/requests` | print requests between the two of you |
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |

@@ -166,6 +166,12 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
+.ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
+.hdots{display:inline-flex;gap:3px;align-items:center}.hdots i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5)}
+.hneed{color:var(--warn)}
+#maintCard{scroll-margin-top:64px}#maintList .issue{padding-block:6px}#maintList .issue .id{display:none}#maintList .issue{grid-template-columns:16px minmax(0,1fr) auto auto}
+#maintList .issue .ttl{white-space:normal;flex-wrap:wrap;row-gap:2px}#maintList .issue .ttl small{flex-basis:100%;white-space:normal}
+#maintList .issue .acts{opacity:1;position:static;transform:none;background:none;padding:0}   /* "Done" always visible: it was hover-only, and a due job's words were cut off */
 .rqform{display:grid;grid-template-columns:minmax(0,2fr) 64px minmax(0,1fr) minmax(0,1.4fr) auto;grid-template-areas:"what qty col note ask";gap:8px;margin:4px 0 10px}
 .rqform input{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}
 #rqWhat{grid-area:what}#rqQty{grid-area:qty}#rqColour{grid-area:col}#rqNote{grid-area:note}#rqAdd{grid-area:ask}
@@ -342,7 +348,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
   #toast{right:auto;left:50%;transform:translateX(-50%);bottom:calc(var(--tab) + 18px + env(safe-area-inset-bottom))}
   #toast.show{transform:translateX(-50%)}
   .btn{height:34px} .btn.sm{height:30px}
-  .toolbar input[type=search],.toolbar input:not([type=search]),.toolbar select,.field input,.field select{height:38px;font-size:16px}
+  .toolbar input[type=search],.toolbar input:not([type=search]),.toolbar select,.field input,.field select,.ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:38px;font-size:16px}
 }
 @media (max-width:520px){
   .job{grid-template-columns:1fr;justify-items:center;text-align:center}
@@ -485,9 +491,10 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
             <p class="foot">Load and unload are on each head in Now.</p></div>
           <div class="card" id="maintCard"><div class="chead"><h2>Maintenance</h2><span class="foot">Snapmaker&#39;s U1 schedule</span></div><div class="list" id="maintList"></div></div>
           <div class="card" id="calCard"><h2>Calibrate</h2><div class="ctrls" id="calBtns"></div>
-            <p class="note" style="margin:10px 0 0">Each one homes first if needed, moves the head and bed, and writes its result in the console below. The plate must be clear.</p></div>
-          <div class="card"><h2>Console</h2><pre id="conLog" class="console" aria-live="polite">Loading...</pre>
-            <form id="conForm" class="ctrls" style="margin-top:8px"><input id="conIn" placeholder="One G-code command, e.g. M114" aria-label="G-code command" autocomplete="off" spellcheck="false" style="flex:1;min-width:160px"><button class="btn">Send</button></form></div>
+            <p class="note" style="margin:10px 0 0">Each one homes first if needed, moves the head and bed, and writes its result in the console below. The plate must be clear. Only needed when prints come out wrong or after moving the printer.</p></div>
+          <details class="card fold" id="conCard"><summary><h2>Console <span class="note" style="font-weight:400">· the printer's messages, for experts</span></h2></summary><pre id="conLog" class="console" aria-live="polite">Loading...</pre>
+            <p class="foot" style="margin:6px 0 0">Workshop's own head moves are left out.</p>
+            <form id="conForm" class="ctrls" style="margin-top:8px"><input id="conIn" placeholder="One G-code command, e.g. M114" aria-label="G-code command" autocomplete="off" spellcheck="false" style="flex:1;min-width:160px"><button class="btn">Send</button></form></details>
           <div class="card"><h2>Bed mesh</h2><div id="meshBox" class="note">Loading...</div></div>
         </div>
         <div class="grid" style="align-content:start">
@@ -499,7 +506,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
               <span class="seg" role="group" aria-label="Sensitivity"><button class="btn sm" data-dets="low">Low</button><button class="btn sm" data-dets="high">High</button></span></div></div>
           <div class="card"><h2>Watch</h2><div class="ctrls"><button class="btn" id="wCam">Live camera</button><button class="btn" id="wScreen">Printer screen</button><button class="btn" id="wLapse">Timelapses</button></div></div>
           <div class="card"><h2>Temperatures, last 20 minutes</h2><div id="tempBox" class="note">Loading...</div></div>
-          <div class="card"><h2>Spools</h2><div id="spoolBox" class="note">Loading...</div></div>
+          <div class="card" id="spoolCard"><h2>Spools</h2><div id="spoolBox" class="note">Loading...</div></div>
           <details class="card fold" id="calHistCard" open><summary><h2>Calibration</h2></summary>
         <p class="note">Make a test for one head, print it, then tap the number of the best piece. It is recorded with a photo, and
           Claude opens the change to that filament's slicing profile as a pull request.</p>
@@ -553,6 +560,7 @@ const SI = {
   progress: `<svg class="si" viewBox="0 0 14 14"><circle cx="7" cy="7" r="5.5" fill="none" stroke="var(--warn)" stroke-width="1.5"/><path d="M7 3.5a3.5 3.5 0 0 1 0 7z" fill="var(--warn)"/></svg>`,
   done: `<svg class="si" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.25" fill="var(--accent)"/><path d="M4.4 7.2l1.8 1.8 3.4-3.6" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   cancelled: `<svg class="si" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.25" fill="var(--faint)"/><path d="M5 5l4 4M9 5l-4 4" stroke="var(--bg)" stroke-width="1.5" stroke-linecap="round"/></svg>`,
+  file: `<svg class="si" viewBox="0 0 14 14"><path d="M3.5 1.75h4.5l2.75 2.75v7.75h-7.25z" fill="none" stroke="var(--faint)" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
   error: `<svg class="si" viewBox="0 0 14 14"><circle cx="7" cy="7" r="6.25" fill="var(--bad)"/><path d="M5 5l4 4M9 5l-4 4" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></svg>`,
 };
 const JOB_SI = {completed: "done", in_progress: "progress", cancelled: "cancelled", error: "error", klippy_shutdown: "error", klippy_disconnect: "error", interrupted: "error"};
@@ -684,7 +692,7 @@ function openPanel(id) {
   panelId = id;
   const copyPics = el => el.querySelectorAll("[data-copy]").forEach(p => { const src = document.querySelector(`[data-mini="${CSS.escape(p.dataset.copy)}"]`);
     if (src && src.style.backgroundImage) p.style.backgroundImage = src.style.backgroundImage; });   // reuse the row's rendered still
-  if (!wide()) { const b = openSheet(d.id, body); b.dataset.pid = id; copyPics(b); return; }
+  if (!wide()) { const b = openSheet({F: "File", P: "Past print", Q: "In the queue", D: "Design", T: "Timelapse", C: "Calibration"}[d.id.split("-")[0]] || d.id, body); b.dataset.pid = id; copyPics(b); return; }   // a sheet titled "F-2" meant nothing on a phone
   $("#pIcon").innerHTML = SI[d.icon] || ""; $("#pId").textContent = d.id; $("#pBody").innerHTML = body; copyPics($("#pBody"));
   $("#panel").hidden = false; document.querySelector(".app").classList.add("panel-open");
 }
@@ -856,6 +864,8 @@ function render() {
   $("#temps").innerHTML = `Bed <b>${Math.round(s.heater_bed.temperature)}°</b>${s.heater_bed.target ? " / " + Math.round(s.heater_bed.target) + "°" : ""}`;
   const led = s["led cavity_led"]; const lit = led && led.color_data && led.color_data[0].some(v => v > 0);
   $("#lightBtn").setAttribute("aria-pressed", String(!!lit)); $("#lightBtn").textContent = lit ? "Light on" : "Light off";
+  const pl = document.querySelector('[data-ctl="light"]'); pl.setAttribute("aria-pressed", String(!!lit)); pl.textContent = lit ? "Light on" : "Light off";   // it said only "Light", on or off
+  heaterNames(tc);
   renderBanner(); renderDetector();
   // queue badge + next up
   const next = S.queue[0];
@@ -939,7 +949,8 @@ async function setFilament(i) {
 }
 async function loadBed() { try { S.bed = await api("/api/bed"); } catch (e) { /* banner falls back to the printer state */ }
   try { S.plate = (await api("/api/plate")).plate; } catch (e) { /* older Workshop: no plate switch */ }
-  try { S.maint = await api("/api/maintenance"); } catch (e) { S.maint = []; } }
+  try { S.maint = await api("/api/maintenance"); } catch (e) { S.maint = []; }
+  if (tab === "printer") renderMaint(); }   // opened straight on #printer, the card was drawn before the list came and stayed hidden
 async function loadSpools() { try { S.spools = await api("/api/spools"); } catch (e) { /* the head cards just leave grams out */ } }
 async function newSpool(i) {
   const tc = (S.status || {}).print_task_config || {};
@@ -1064,6 +1075,17 @@ function thumbUrl(name, m) {
   const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "";
   return M("/server/files/gcodes/" + (dir + t.relative_path).split("/").map(enc).join("/")).replace(/[()'"\\]/g, c => "%" + c.charCodeAt(0).toString(16));   // safe inside url('...')
 }
+// grams into the prime tower (Workshop counts it from the G-code once per file; Orca's U1 footer has no total)
+const gstr = g => g < 10 ? (Math.round(g * 10) / 10) + "" : Math.round(g) + "";
+const purgeTag = m => m.purge_g >= 0.1 ? `<span title="Plastic into the prime tower (tool-change primes and the tower), part of the grams before it">purge ${gstr(m.purge_g)} g</span>` : m.purge_pending ? `<span class="note">purge…</span>` : "";
+const purgeWords = m => m.purge_g >= 0.1 ? `${gstr(m.purge_g)} g into the prime tower (${Object.entries(m.purge_by_head || {}).map(([h, g]) => `${h} ${gstr(g)} g`).join(", ")})${m.tool_changes ? `, ${m.tool_changes} tool changes` : ""}`
+  : m.purge_pending ? "counting…" : "";
+let purgeTimer = 0, purgeTries = 0;
+function purgeLater() {   // the server counts big files in the background: ask again for the ones still pending
+  clearTimeout(purgeTimer); const wait = Object.keys(S.meta).filter(n => S.meta[n].purge_pending);
+  if (!wait.length || purgeTries > 40) return;
+  purgeTimer = setTimeout(async () => { purgeTries++; if (tab !== "files") return; wait.forEach(n => delete S.meta[n]); await ensureMeta(wait); renderFiles(); purgeLater(); }, 8000);
+}
 async function ensureMeta(names) {   // one /api/meta answer for every file still unknown (was one request per file)
   const want = [...new Set(names.filter(n => !S.meta[n]))]; if (!want.length) return;
   let got = {}; try { got = await api("/api/meta?" + want.map(n => "f=" + enc(n)).join("&")); } catch (e) {}
@@ -1075,14 +1097,29 @@ function fileActs(path) {
   const prev = `<button class="btn sm" data-prev="${esc(path)}">Preview</button>`;
   return busy ? prev : prev + `<button class="btn sm" data-q="${esc(path)}">Queue</button><button class="btn sm primary" data-print="${esc(path)}">Print</button><button class="btn sm ghost danger" data-del="${esc(path)}" aria-label="Delete ${esc(path)}">Delete</button>`;
 }
+// which heads a file prints with, as dots in the colour each head has loaded now (what will come out: a file sliced elsewhere
+// often carries the profile's default colour, so its own colours are not trusted), and any head loaded with a different material
+function fileHeads(m) {
+  const w = m.filament_weights || m.filament_weight || [], cols = m.filament_colors || String(m.filament_colour || "").split(";"), types = String(m.filament_type || "").split(";");
+  const tc = (S.status || {}).print_task_config || {}, used = w.map((g, i) => g > 0 ? i : -1).filter(i => i >= 0);
+  if (!used.length) return {dots: "", words: "", need: []};
+  const need = [], hexOf = i => ((tc.filament_color_rgba || [])[i] || "").slice(0, 6) || String(cols[i] || "").replace("#", "").slice(0, 6);
+  const words = used.map(i => { const lt = (tc.filament_type || [])[i];
+    if (lt && types[i] && lt.toUpperCase() !== types[i].toUpperCase()) need.push(`T${i} needs ${types[i]} (${lt} is loaded)`);
+    return `T${i} ${colourWord(hexOf(i))} ${types[i] || ""} ${Math.round(w[i])} g`.replace(/\s+/g, " ").trim(); });
+  return {dots: `<span class="hdots" title="${esc(words.join(", "))}">${used.map(i => `<i style="background:#${esc(hexOf(i) || "888888")}"></i>`).join("")}</span>`, words: words.join(", "), need};
+}
+let filesErr = "";
 async function loadFiles() {
-  try { S.files = (await api(M("/server/files/list?root=gcodes"))).sort((a, b) => b.modified - a.modified); }
-  catch (e) { return toast(e.message, true); }
-  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles();
+  try { S.files = (await api(M("/server/files/list?root=gcodes"))).sort((a, b) => b.modified - a.modified); filesErr = ""; }
+  catch (e) { filesErr = e.message; if (!(S.files || []).length) S.files = []; renderFiles(); return; }   // a blank tab said nothing when the printer was offline
+  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles(); purgeTries = 0; purgeLater();
 }
 function renderFiles() {
   const q = $("#fSearch").value.toLowerCase();
-  const list = S.files.filter(f => f.path.toLowerCase().includes(q));
+  const list = (S.files || []).filter(f => f.path.toLowerCase().includes(q));
+  const none = filesErr && !list.length ? `<div class="empty">Can't reach the printer, so its files can't be listed. It may be off or restarting.<div class="actions" style="justify-content:center;margin-top:10px"><button class="btn sm" id="fRetry">Try again</button></div></div>`
+    : `<div class="empty">${q ? `No file names contain "${esc(q)}".` : "No files on the printer yet. Drop one above, or slice a design from Designs."}</div>`;
   const box = $("#fCards"), asList = fView() === "list";
   box.className = asList ? "list listview" : "cards";
   document.querySelectorAll("[data-fview]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.fview === fView())));
@@ -1091,31 +1128,34 @@ function renderFiles() {
     let last = "";
     box.innerHTML = list.map((f, i) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
       const head = d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; last = d;
-      const icon = f.path === now ? "progress" : queued.has(f.path) ? "queued" : "waiting";
-      const acts = `${fileActs(f.path)}`;
-      return head + issue({icon, id: "F-" + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path, detail: f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "",
-        meta: [m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
+      const icon = f.path === now ? "progress" : queued.has(f.path) ? "waiting" : "file";   // every file had the dashed "waiting" circle
+      const acts = `${fileActs(f.path)}`, fh = fileHeads(m);
+      const state = f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "";
+      return head + issue({icon, id: "F-" + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
+        detail: [state ? esc(state) : "", fh.need.length ? `<span class="hneed">${esc(fh.need.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
+        meta: [fh.dots, m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", purgeTag(m), c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
         acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") +
-          pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""],
-               ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
+          pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
+               ["Heads", esc(fh.words) + (fh.need.length ? `<br><span class="hneed">${esc(fh.need.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],
                ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); }).join("")
-      || `<div class="empty">No files${q ? " match" : " on the printer yet"}.</div>`;
+      || none;
     return;
   }
   box.innerHTML = list.length ? list.map(f => { const m = S.meta[f.path] || {};
     return `<div class="fcard"><div class="img" style="background-image:url('${thumbUrl(f.path, m)}')"></div><div class="body">
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
-      <div class="s">${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}${m.filament_type ? " · " + esc(m.filament_type) : ""}</div>
+      <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).need.length ? `<div class="s hneed">${esc(fileHeads(m).need.join("; "))}</div>` : ""}
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
       <div class="acts">${fileActs(f.path)}</div>
-    </div></div>`; }).join("") : `<div class="empty">No files${q ? " match" : " on the printer yet"}.</div>`;
+    </div></div>`; }).join("") : none;
 }
 const fView = () => { try { return localStorage.getItem("workshop-fview") || "list"; } catch (e) { return "list"; } };
 document.querySelectorAll("[data-fview]").forEach(x => x.onclick = () => { try { localStorage.setItem("workshop-fview", x.dataset.fview); } catch (e) {} renderFiles(); });
 $("#fSearch").oninput = renderFiles; $("#fRefresh").onclick = () => { S.meta = {}; loadFiles(); };
 $("#fCards").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
+  if (b.id === "fRetry") return loadFiles();
   if (b.dataset.prev) previewGcode(b.dataset.prev);
   if (b.dataset.q) addToQueue(b.dataset.q);
   if (b.dataset.print) { const st = S.status?.print_stats.state; if (st === "printing" || st === "paused") return toast("A print is running. Queue it instead.", true); bedCheck(b.dataset.print); }
@@ -1132,6 +1172,8 @@ async function uploadFiles(files) {
   loadFiles();
 }
 $("#fileIn").onchange = e => uploadFiles(e.target.files);
+if (matchMedia("(hover: none)").matches) { const d = $("#drop"), inp = $("#fileIn");   // a phone can't drop
+  d.innerHTML = `<u>Choose a file</u> to send to the printer. An <b>.stl</b> or <b>.3mf</b> is sliced here; a sliced .gcode goes straight on.`; d.append(inp); }
 // a model from this device: pick the head (by its loaded colour) and a preset, slice it on the Workshop computer, send or queue it
 function sliceModel(file) {
   const heads = (S.status && S.status.print_task_config) || {}, cols = (heads.filament_color_rgba || []).map(c => c.slice(0, 6));
@@ -1535,7 +1577,7 @@ let ALERTS = [];
 function renderBanner() {
   const s = S.status, ps = s.print_stats, b = $("#banner"), tc = s.print_task_config || {};
   const fresh = ALERTS.filter(a => Date.now() / 1000 - a.t < 1800);
-  let cls = "", text = "", sub = "";
+  let cls = "", text = "", sub = "", showMaint = false;
   if (s.webhooks.state !== "ready") { cls = "bad"; text = "The printer isn't ready"; sub = s.webhooks.state_message || ""; }
   else if (ps.state === "printing") {
     // a normal print needs no banner: the header line says what is printing and when it ends
@@ -1552,14 +1594,15 @@ function renderBanner() {
     else if (ps.state === "error") { cls = "bad"; text = "The last print stopped with an error"; sub = ps.message || (fresh[0] && fresh[0].text) || ""; }
     else { cls = ""; text = S.queue.length ? `Ready. Next in the queue: ${S.queue[0].filename}` : "Ready for a print"; }
     const due = (S.maint || []).filter(m => m.due);   // maintenance only nags when the printer is idle
-    if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Maintenance due: ${due.length} job${due.length > 1 ? "s" : ""} on the Printer tab.`; if (!cls) cls = "warn"; }
+    if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Maintenance due: ${due.length} job${due.length > 1 ? "s" : ""}.`; if (!cls) cls = "warn"; showMaint = true; }
     if (S.plate) sub = (sub ? sub + " " : "") + (S.plate === "smooth" ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Textured plate on.");
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
   if (!text && !sub) { b.hidden = true; return; }
-  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}`;
+  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  if (showMaint) $("#maintGo").onclick = () => { go("printer"); setTimeout(() => $("#maintCard").scrollIntoView({behavior: "smooth", block: "start"}), 100); };
   if (idle && S.plate) $("#plateSw").onclick = async () => { try { S.plate = (await post("/api/plate", {plate: other})).plate; toast(`The ${S.plate} plate is on`); render(); } catch (e) { toast(e.message, true); } };
   if (takeOff) $("#tookOff").onclick = async () => { try { S.bed = await post("/api/bed"); toast("Bed marked clear"); render(); } catch (e) { toast(e.message, true); } };
 }
@@ -1660,10 +1703,11 @@ $("#tab-printer").addEventListener("click", e => { const b = e.target.closest("[
   if (k === "home") return confirmSheet("Home the printer?", "The head moves to its corners and back. Check nothing is in its way.", "Home", async () => { await gcode(cmd); toast(word); });
   (async () => { try { await gcode(cmd); toast(word); } catch (err) { toast(err.message, true); } })();
 });
+const unitN = (n, unit) => `${n} ${n === 1 ? String(unit).replace(/s$/, "") : unit}`;   // "1 day", "3 prints"
 function renderMaint() {
   const rows = S.maint || []; $("#maintCard").hidden = !rows.length;
   $("#maintList").innerHTML = rows.map(m => issueHtml({icon: m.due ? "waiting" : "done", title: esc(m.what),
-    detail: m.due ? `due: ${m.since} ${m.unit} since, every ${m.every}` : `${m.since} of ${m.every} ${m.unit}`,
+    detail: m.due ? `Due now: ${unitN(m.since, m.unit)} since it was last done (every ${unitN(m.every, m.unit)})` : `next in ${unitN(Math.max(m.every - m.since, 0), m.unit)}`,
     meta: [m.who ? `last by ${esc(m.who)}` : ""], attrs: m.due ? ' style="color:var(--warn)"' : "",
     acts: `<button class="btn sm${m.due ? " primary" : ""}" data-maint="${esc(m.task)}">Done</button>`})).join("");
 }
@@ -1693,6 +1737,7 @@ async function loadPrinter() {
       <div class="tlegend">${series.map(([k, v]) => `<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${COL[k] || "#aaa"};margin-right:5px"></i>${NAME[k] || esc(k)} <b>${Math.round(v.temperatures.at(-1))}°</b>${v.targets && v.targets.at(-1) ? ` / ${Math.round(v.targets.at(-1))}°` : ""}</span>`).join("")}</div>`;
   }).catch(e => { $("#meshBox").textContent = $("#tempBox").textContent = "Could not read the printer: " + e.message; });
   api("/api/spoolman").then(r => {
+    $("#spoolCard").hidden = !r.spools.length && !!r.note; if ($("#spoolCard").hidden) return;   // no Spoolman here: a setup note meant nothing to the family
     $("#spoolBox").innerHTML = r.spools.length ? `<div class="list">${r.spools.map(x => issueHtml({icon: x.low ? "error" : "queued", id: x.head || "#" + x.id,
         title: `<i style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${esc(x.colour)};margin-right:6px;vertical-align:-1px"></i>${esc(x.name)}`,
         meta: [x.left_g != null ? `${x.left_g} g left` : "", `${x.used_g} g used`, x.low ? "reorder" : ""]})).join("")}</div>`
@@ -1843,7 +1888,22 @@ $(".jog").addEventListener("click", e => {
 });
 $("#hSet").onclick = () => ctl({action: "heat", heater: $("#hHeater").value, celsius: +$("#hTemp").value});
 $("#hOff").onclick = () => ctl({action: "heat", heater: $("#hHeater").value, celsius: 0});
-document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => { if (b.dataset.bed) $("#hHeater").value = "bed"; $("#hTemp").value = b.dataset.preset; });
+document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {   // it only filled the box, and PETG 245 after Bed 80 left Bed chosen
+  const h = $("#hHeater"); if (b.dataset.bed) h.value = "bed"; else if (h.value === "bed") h.value = "T0";
+  $("#hTemp").value = b.dataset.preset; $("#hSet").focus(); toast(`${b.dataset.preset} °C for ${h.value === "bed" ? "the bed" : h.value}: press Set to heat`); });
+function colourWord(hex) {   // a plain colour name for a head, from its loaded colour
+  const n = parseInt(hex, 16); if (isNaN(n)) return "";
+  const r = (n >> 16 & 255) / 255, g = (n >> 8 & 255) / 255, b = (n & 255) / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  if (d < 0.12) return l > 0.8 ? "white" : l < 0.2 ? "black" : "grey";
+  const h = (mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4) * 60;
+  return h < 15 || h >= 340 ? (l > 0.7 ? "pink" : "red") : h < 40 ? (l < 0.35 ? "brown" : "orange") : h < 70 ? "yellow" : h < 170 ? "green" : h < 255 ? "blue" : h < 290 ? "purple" : "pink";
+}
+function heaterNames(tc) {   // "T1 PETG black" instead of a bare T1
+  const sel = $("#hHeater"); if (document.activeElement === sel) return;
+  [0, 1, 2, 3].forEach(i => { const o = sel.options[i], hex = ((tc.filament_color_rgba || [])[i] || "").slice(0, 6);
+    const t = [(tc.filament_type || [])[i], (tc.filament_sub_type || [])[i]].filter(v => v && v !== "NONE").join(" ");
+    const txt = `T${i}${t ? " " + t : ""}${hex ? " " + colourWord(hex) : ""}`; if (o.textContent !== txt) o.textContent = txt; o.value = "T" + i; });
+}
 const FAN_NAMES = {part: "Part", cavity: "Cavity", exhaust: "Exhaust", circulation: "Circulation"};
 $("#fanRow").innerHTML = Object.entries(FAN_NAMES).map(([k, n]) => `<div class="fanline"><span>${n}</span><span class="seg" role="group" aria-label="${n} fan">` + [0, 50, 100].map(p => `<button class="btn sm" data-fan="${k}" data-pct="${p}" aria-label="${n} fan ${p}%">${p}%</button>`).join("") + `</span></div>`).join("");
 $("#fanRow").addEventListener("click", e => { const b = e.target.closest("[data-fan]"); if (b) ctl({action: "fan", fan: b.dataset.fan, percent: +b.dataset.pct}); });
@@ -1851,15 +1911,17 @@ const CAL = {shaper: ["Input shaping", "The head shakes in X and Y for a few min
              mesh: ["Bed mesh", "The probe touches the whole bed."], screws: ["Bed tilt", "Probes the screw corners and says how far to turn each."]};
 $("#calBtns").innerHTML = Object.entries(CAL).map(([k, [n]]) => `<button class="btn" data-cal="${k}">${n}</button>`).join("");
 $("#calBtns").addEventListener("click", e => { const b = e.target.closest("[data-cal]"); if (!b) return; const [n, what] = CAL[b.dataset.cal];
-  confirmSheet(n + "?", what + " Take everything off the plate first. It runs to the end; watch the console.", "Start " + n.toLowerCase(), () => ctl({action: "calibrate", which: b.dataset.cal, nothing_in_the_way: true}, n + " finished: see the console")); });
+  confirmSheet(n + "?", what + " Take everything off the plate first. It runs to the end; watch the console.", "Start " + n.toLowerCase(), () => { $("#conCard").open = true; loadConsole(); return ctl({action: "calibrate", which: b.dataset.cal, nothing_in_the_way: true}, n + " finished: see the console"); }); });
 $("#wCam").onclick = () => (S.info || {}).live_camera ? window.open(S.info.live_camera, "_blank") : $("#camFull").click();
 $("#wScreen").onclick = () => (S.info || {}).printer_screen ? $("#screenBtn").click() : toast("The printer's screen isn't available", true);
 $("#wLapse").onclick = () => { go("history"); setTimeout(() => { $("#tlCard").open = true; $("#tlCard").scrollIntoView({behavior: "smooth"}); }, 200); };
 // console: the printer's own messages, newest last; one command at a time through the guard
 let conSeen = 0;
+const JOG_ONLY = /^(\s*(G9[01]|G[01]( [XYZEF]-?[\d.]+)+|M400)\s*(\n|$))+$/;   // the Move pad's G90/G1 pairs filled the console (29 Nov)
+$("#conCard").addEventListener("toggle", () => { if ($("#conCard").open) { conSeen = 0; loadConsole(); } });
 async function loadConsole() {
   let r; try { r = await api(M("/server/gcode_store?count=80")); } catch (e) { return; }
-  const rows = (r.gcode_store || r.result?.gcode_store || []).filter(g => !/^B:|^T\d|^ok$/.test(g.message));
+  const rows = (r.gcode_store || r.result?.gcode_store || []).filter(g => !/^B:|^T\d|^ok$/.test(g.message) && !(g.type === "command" && JOG_ONLY.test(g.message)));
   const el = $("#conLog"), atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
   el.textContent = rows.map(g => (g.type === "command" ? "> " : "") + g.message).join("\n") || "Nothing yet.";
   if (atEnd || !conSeen) el.scrollTop = el.scrollHeight; conSeen = 1;
@@ -1879,9 +1941,9 @@ function sampleLive(s) {
   $("#liveBox").innerHTML = rows.map(([k, a]) => { const lo = Math.min(...a), hi = Math.max(...a), span = hi - lo || 1;
     const pts = a.map((v, i) => `${(i / (LIVE_MAX - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
     return `<div class="spark"><span>${k}</span><svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--accent,#5e6ad2)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/></svg><b>${a.at(-1).toFixed(k.includes("°") ? 0 : 1)}</b></div>`; }).join("")
-    + `<p class="note" style="margin:6px 0 0">The last ${Math.round(Math.min(...rows.map(([, a]) => a.length)) * 2.5 / 60)} min while this page was open.</p>`;
+    + (mins => `<p class="note" style="margin:6px 0 0">${mins ? `The last ${mins} min` : "Since you opened this page"}; the lines fill while it stays open.</p>`)(Math.round(Math.min(...rows.map(([, a]) => a.length)) * 2.5 / 60));
 }
-setInterval(() => { if (!document.hidden && tab === "printer") loadConsole(); }, 3000);
+setInterval(() => { if (!document.hidden && tab === "printer" && $("#conCard").open) loadConsole(); }, 3000);
 
 /* ---------- start ---------- */
 api("/api/info").then(i => { S.info = i;

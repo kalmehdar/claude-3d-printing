@@ -2316,10 +2316,90 @@ def files_meta(names):
                 return n, {}   # not kept: asked again next time
         return n, _meta_cache[key]
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
-        out = dict(ex.map(one, want))
+        out = {n: with_purge(n, mods[n], m) for n, m in ex.map(one, want)}
     if len(_meta_cache) > 500:   # ponytail: drop everything past 500 versions; a real LRU if the printer ever holds that many
         _meta_cache.clear()
     return out
+
+
+PURGE_FILE = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "purge-grams.json")
+_purge = {"cache": None, "todo": [], "busy": False, "failed": set()}
+_purge_lock = _threading.Lock()
+
+
+def _purge_cache():
+    if _purge["cache"] is None:
+        try:
+            _purge["cache"] = json.load(open(PURGE_FILE, encoding="utf-8"))
+        except (OSError, ValueError):
+            _purge["cache"] = {}
+    return _purge["cache"]
+
+
+def purge_grams(file, modified, meta, read=None):
+    """Grams per head a file puts into the prime tower (tool-change primes and the tower itself: plastic for the bin), for
+    the Files list and Claude's file info. Orca's footer on the U1 profile has no tower total, so the G-code is read once
+    (tool_changes counts relative E inside ;TYPE:Prime tower with the file's own filament_density and diameter) and the
+    answer kept on disk per file version. A file using one head has no tower and is never read. None: not counted yet
+    (pass read= to count now; files_meta queues it for the background reader instead)."""
+    used = sum(1 for g in (meta.get("filament_weights") or meta.get("filament_weight") or []) if g and g > 0)
+    if used <= 1:
+        return {"purge_g": 0.0, "purge_by_head": {}}
+    key = f"{file}|{modified}"
+    with _purge_lock:
+        hit = _purge_cache().get(key)
+    if hit is not None or read is None:
+        return hit
+    r = tool_changes(file, read=read)
+    out = {"purge_g": r["tower_g"], "purge_by_head": r["tower_by_head"], "tool_changes": r["total"]}
+    with _purge_lock:
+        cache = _purge_cache()
+        cache[key] = out
+        if len(cache) > 1000:   # ponytail: the oldest half goes; a printer holds tens of files, not thousands
+            for k in list(cache)[:500]:
+                cache.pop(k, None)
+        try:
+            os.makedirs(os.path.dirname(PURGE_FILE), exist_ok=True)
+            write_atomic(PURGE_FILE, json.dumps(cache))
+        except OSError:
+            pass   # kept in memory; counted again after a restart
+    return out
+
+
+def _purge_worker():
+    while True:
+        with _purge_lock:
+            if not _purge["todo"]:
+                _purge["busy"] = False
+                return
+            file, modified, meta = _purge["todo"].pop(0)
+        try:   # one file at a time: some are 90 MB, and the U1's Moonraker also serves the print
+            purge_grams(file, modified, meta, read=moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(file), timeout=600))
+        except (OSError, ValueError) as e:
+            _purge["failed"].add((file, modified))
+            print(f"purge count for {file} failed: {e}", flush=True)
+
+
+def purge_queue(file, modified, meta):
+    with _purge_lock:
+        if (file, modified) in _purge["failed"] or any(t[0] == file and t[1] == modified for t in _purge["todo"]):
+            return
+        _purge["todo"].append((file, modified, meta))
+        if _purge["busy"]:
+            return
+        _purge["busy"] = True
+    _threading.Thread(target=_purge_worker, daemon=True).start()
+
+
+def with_purge(name, modified, meta):
+    """meta plus purge_g / purge_by_head, or purge_pending while the background reader counts it."""
+    if not meta:
+        return meta
+    p = purge_grams(name, modified, meta)
+    if p is None:
+        purge_queue(name, modified, meta)
+        return {**meta, "purge_pending": (name, modified) not in _purge["failed"]}
+    return {**meta, **p}
 
 
 def proxy_allowed(method, path):
