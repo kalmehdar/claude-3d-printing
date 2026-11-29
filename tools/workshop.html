@@ -221,6 +221,8 @@ input[type=range]{accent-color:var(--accent)}
 .banner.bad{border-color:rgba(235,93,93,.4)}.banner.bad::before{background:var(--bad)}
 .banner.good::before{background:var(--ok)}
 .banner small{display:block;font-weight:400;color:var(--dim);margin-top:2px}
+.donecard{display:flex;gap:12px;align-items:flex-start;margin-top:10px;font-weight:400;font-size:13px;color:var(--dim);line-height:1.45}
+.donecard img{width:96px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;flex:none;max-width:100%}.donecard b{color:var(--text,inherit)}
 .banner{flex-wrap:wrap}.banner>div{flex:1 1 240px;min-width:0}   /* buttons drop under the words when narrow */
 .alert{border-left:2px solid var(--warn);padding:8px 12px;background:transparent}
 .alert b{display:block;font-size:13px;font-weight:500}.alert span{font-size:12px;color:var(--dim)}
@@ -1662,12 +1664,28 @@ function renderBanner() {
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
+  const doneFile = ps.state === "complete" || takeOff ? (S.bed && S.bed.state === "part waiting" && S.bed.file) || ps.filename : "";
+  if (doneFile && (!S.done || S.done.file !== doneFile || Date.now() - S.done.t > 120000)) loadDone(doneFile);   // the photo lands minutes after the end
+  const dn = doneFile && S.done && S.done.file === doneFile ? S.done : null, rec = dn && dn.rec, chk = dn && dn.chk;
+  const doneHtml = rec || chk ? `<div class="donecard">${rec && rec.photo ? `<img src="/gallery-photo/${enc(rec.photo)}" alt="The finished part on the bed">` : ""}<div>${[
+      rec ? `Took ${hm(rec.printing_s)}${rec.who ? ", started by " + esc(rec.who) : ""}` : "",
+      rec && Object.keys(rec.grams || {}).length ? "Used " + Object.entries(rec.grams).map(([k, g]) => `${esc(k)}&nbsp;${Math.round(g)}&nbsp;g`).join(", ") : "",
+      chk ? `Claude's look: <b>${esc(chk.quality)}</b>${chk.flaws && chk.flaws.length ? " (" + esc(chk.flaws.join(", ").replace(/_/g, " ")) + ")" : ""}. ${esc(chk.reason || "")}` : ""].filter(Boolean).join("<br>")}</div></div>` : "";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
   if (!text && !sub) { b.hidden = true; return; }
-  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
   if (showMaint) $("#maintGo").onclick = () => { go("printer"); setTimeout(() => $("#maintCard").scrollIntoView({behavior: "smooth", block: "start"}), 100); };
   if (idle && S.plate) $("#plateSw").onclick = async () => { try { S.plate = (await post("/api/plate", {plate: other})).plate; toast(`The ${S.plate} plate is on`); render(); } catch (e) { toast(e.message, true); } };
   if (takeOff) $("#tookOff").onclick = async () => { try { S.bed = await post("/api/bed"); toast("Bed marked clear"); render(); } catch (e) { toast(e.message, true); } };
+}
+// the finished print for the Now banner: the gallery photo, real time and grams per head (History's record), Claude's final look
+async function loadDone(file) {
+  S.done = {file, t: Date.now(), rec: S.done && S.done.file === file ? S.done.rec : null, chk: S.done && S.done.file === file ? S.done.chk : null};
+  const [h, pc] = await Promise.all([api("/api/history?limit=3").catch(() => []), api("/api/photo-checks").catch(() => ({checks: []}))]);
+  if (!S.done || S.done.file !== file) return;
+  S.done.rec = (h || []).find(r => r.file === file && r.result === "done") || null;
+  S.done.chk = (pc.checks || []).find(c => c.final && c.quality && c.file === file) || null;
+  renderBanner();
 }
 /* ---------- layer photos (saved by printer.py watch) ---------- */
 const FR = {job: "", list: [], follow: true};
