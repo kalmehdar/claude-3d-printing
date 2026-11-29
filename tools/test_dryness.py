@@ -1,0 +1,24 @@
+"""Damp filament: a head's spool open longer than its material's limit since New spool or Dried is flagged before a print
+(29 Nov: PETG strung from a spool open for days with no dryer). python tools/test_dryness.py"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import workshop as w  # noqa: E402
+
+DAY = 86400
+now = 100 * DAY
+meta = {"filament_type": "PETG;PLA;PETG", "filament_weight": [20.0, 5.0, 0.0]}
+data = {"T0": {"spool": "SUNLU PETG white", "start_g": 1000, "since": now - 9 * DAY},
+        "T1": {"spool": "PLA black", "start_g": 500, "since": now - 9 * DAY},
+        "T2": {"spool": "PETG black", "start_g": 1000, "since": now - 30 * DAY}}
+
+assert w.dry_days("PETG") == 7 and w.dry_days("PLA") == 30 and w.dry_days("PA12-CF") == 1 and w.dry_days("") == 14
+out = w.damp_heads(meta, data, now=now)
+assert len(out) == 1 and out[0].startswith("T0 PETG open 9 days without drying (limit 7)"), out   # T1 PLA is fine, T2 unused
+data["T0"]["dried"] = now - 2 * DAY
+assert w.damp_heads(meta, data, now=now) == [], "dried two days ago: fine"
+data["T0"]["dried"] = now - 8 * DAY
+assert "since it was dried" in w.damp_heads(meta, data, now=now)[0]
+assert w.damp_heads({"filament_type": "PETG", "filament_weight": [20.0]}, {}, now=now) == [], "no spool recorded: not judged"
+print("dryness checks passed")

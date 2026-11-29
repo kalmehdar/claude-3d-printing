@@ -1516,6 +1516,34 @@ def spools(data=None):
         return {}
 
 
+# Days a spool can sit open in a room before it picks up enough water to string (a rule of thumb, not a measurement):
+# PETG strung on 29 Nov from a spool open for days with no dryer. Counted from New spool or the last "Dried".
+DRY_DAYS = {"PLA": 30, "PETG": 7, "TPU": 3, "ABS": 14, "ASA": 14, "PC": 3, "PA": 1, "NYLON": 1, "PVA": 1}
+
+
+def dry_days(material):
+    m = re.sub(r"[^A-Z]", "", str(material or "").upper())
+    return next((d for k, d in DRY_DAYS.items() if m.startswith(k)), 14)
+
+
+def damp_heads(meta, data=None, materials=None, now=None):
+    """Heads this file uses whose spool has been open longer than its material's limit since New spool or Dried:
+    ["T0 PETG open 9 days without drying (limit 7): expect stringing; dry it first"]. Heads with no spool recorded are not judged."""
+    data, now = spools() if data is None else data, time.time() if now is None else now
+    mats = materials or str(meta.get("filament_type") or "").split(";")
+    out = []
+    for i, need in enumerate(meta.get("filament_weight") or []):
+        sp = data.get(f"T{i}")
+        if not need or not sp:
+            continue
+        mat = mats[i] if i < len(mats) else ""
+        days = (now - max(sp.get("since") or 0, sp.get("dried") or 0)) / 86400
+        if days > dry_days(mat):
+            word = "since it was dried" if sp.get("dried") else "without drying"
+            out.append(f"T{i} {mat or 'filament'} open {days:.0f} days {word} (limit {dry_days(mat)}): expect stringing; dry it first")
+    return out
+
+
 def filament_short(meta, data=None, spare=10):
     """Heads whose spool, by Workshop's count, has less left than the file needs (plus a spare few grams):
     ["T1 SUNLU PETG black needs 120 g, about 80 g left", ...]. Heads with no spool recorded are not judged."""
@@ -2945,14 +2973,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 meta = _get("/server/files/metadata?filename=" + urllib.parse.quote(f), timeout=10)
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": f"could not read {f}: {e}"})
-            return self.send(200, {"file": f, "short": filament_short(meta)})
+            return self.send(200, {"file": f, "short": filament_short(meta), "damp": damp_heads(meta)})
         if p == "/api/spools":
-            if self.command == "POST":   # a new spool on a head: {head, spool, grams}
+            if self.command == "POST":   # a new spool on a head: {head, spool, grams}; or {head, dried: true} after the dryer
                 try:
                     r = json.loads(self.body() or b"{}")
                     head = str(r.get("head", "")).upper()
                     if not re.fullmatch(r"T[0-3]", head):
                         raise ValueError("head is T0 to T3")
+                    if r.get("dried"):
+                        data = spools()
+                        if head not in data:
+                            raise ValueError(f"{head} has no spool recorded yet: use New spool first")
+                        data[head]["dried"] = time.time()
+                        spools(data)
+                        record(f"dried the spool on {head}: {data[head]['spool']}", "", who=actor(self))
+                        return self.send(200, data[head])
                     grams = float(r.get("grams") or 1000)
                     if not 10 <= grams <= 5000:
                         raise ValueError("grams is 10 to 5000")
@@ -2963,7 +2999,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send(201, data[head])
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
-            return self.send(200, {"low_g": LOW_G, "heads": spools()})
+            return self.send(200, {"low_g": LOW_G, "heads": spools(), "dry_days": DRY_DAYS})
         if p == "/api/timelapses":   # the printer's own videos (Extended Firmware makes one per print), newest first
             try:
                 files = _get("/server/files/list?root=timelapse")

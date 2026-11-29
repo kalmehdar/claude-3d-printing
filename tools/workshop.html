@@ -166,6 +166,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
+.slot .dry{margin-left:6px;color:var(--dim)}.slot .dry.damp{color:var(--warn)}
 .ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
 .hdots{display:inline-flex;gap:3px;align-items:center}.hdots i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5)}
 .hneed{color:var(--warn)}
@@ -855,9 +856,10 @@ function render() {
     const fs = feedState(i), loaded = fs ? fs.cls !== "empty" : (!tc.filament_exist || tc.filament_exist[i]);
     const canUnload = !active && (fs ? fs.cls === "in" : loaded && tc.filament_exist) && !(tc.filament_soft || [])[i];
     const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g)) : null;
-    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm ghost" data-newspool="${i}">New spool</button>` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
+    const dry = sp ? dryness(sp, (tc.filament_type || [])[i]) : null;
+    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm ghost" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
-      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? `<span class="state ${fs.cls}">${esc(fs.word)}</span>` : ""}</small></div>
+      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? `<span class="state ${fs.cls}">${esc(fs.word)}</span>` : ""}${dry ? `<span class="dry${dry.damp ? " damp" : ""}" title="${esc(dry.tip)}">${esc(dry.word)}</span>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
       <span class="hg${sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
       ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>`; }).join("");
@@ -874,7 +876,8 @@ function render() {
       meta: [nm.estimated_time ? hm(nm.estimated_time) : "", nm.filament_weight_total ? Math.round(nm.filament_weight_total) + " g" : "", cost(nm.filament_weight_total, nm.filament_type),
              thumbUrl(next.filename, nm) ? `<i class="mini" style="background-image:url('${thumbUrl(next.filename, nm)}')"></i>` : ""],
       acts: ""})}</div>` + (S.queue.length > 1 ? `<p class="note" style="margin:8px 0 0">and ${S.queue.length - 1} more in the queue</p>` : "")
-    : `Nothing queued. <a href="#designs" onclick="go('designs');return false">Pick a design</a> or <a href="#files" onclick="go('files');return false">a file</a>.`;
+    : `Nothing queued. <a href="#designs" onclick="go('designs');return false">Pick a design</a> or <a href="#files" onclick="go('files');return false">a file</a>.` + shelfHtml();
+  if (!next && !DESIGNS && !shelfAsked) { shelfAsked = true; api("/api/designs").then(d => { DESIGNS = DESIGNS || d; render(); }).catch(() => {}); }
 }
 // the printer's own spaghetti detector (defect_detection: main_enable, noodle.enable, noodle.sensitivity)
 function renderDetector() {
@@ -952,6 +955,15 @@ async function loadBed() { try { S.bed = await api("/api/bed"); } catch (e) { /*
   try { S.maint = await api("/api/maintenance"); } catch (e) { S.maint = []; }
   if (tab === "printer") renderMaint(); }   // opened straight on #printer, the card was drawn before the list came and stayed hidden
 async function loadSpools() { try { S.spools = await api("/api/spools"); } catch (e) { /* the head cards just leave grams out */ } }
+// how long a head's spool has been open since New spool or Dried, against its material's rule-of-thumb limit (server DRY_DAYS)
+function dryness(sp, mat) {
+  const days = Math.floor((Date.now() / 1000 - Math.max(sp.since || 0, sp.dried || 0)) / 86400);
+  const m = String(mat || "").toUpperCase().replace(/[^A-Z]/g, ""), dd = (S.spools || {}).dry_days || {};
+  const limit = Object.entries(dd).find(([k]) => m.startsWith(k))?.[1] ?? 14;
+  const word = days < 1 ? (sp.dried ? "dried today" : "opened today") : `${sp.dried ? "dried" : "open"} ${days} d ago`;
+  return {damp: days > limit, word: days > limit ? `damp? ${word}` : word,
+          tip: `${mat || "This filament"}: about ${limit} days open before it strings (a rule of thumb). Press Dried after the dryer.`};
+}
 async function newSpool(i) {
   const tc = (S.status || {}).print_task_config || {};
   const name = [(tc.filament_vendor || [])[i], (tc.filament_type || [])[i]].filter(v => v && v !== "NONE").join(" ");
@@ -967,6 +979,9 @@ async function newSpool(i) {
 }
 $("#slots").addEventListener("click", e => {
   const ns = e.target.closest("[data-newspool]"); if (ns) return newSpool(+ns.dataset.newspool);
+  const dr = e.target.closest("[data-dried]");
+  if (dr) return post("/api/spools", {head: "T" + dr.dataset.dried, dried: true})
+    .then(async () => { toast(`T${dr.dataset.dried} marked dried today`); await loadSpools(); render(); }).catch(err => toast(err.message, true));
   const sf = e.target.closest("[data-setfil]"); if (sf) return setFilament(+sf.dataset.setfil);
   const ld = e.target.closest("[data-load]");
   if (ld) { const i = +ld.dataset.load; return confirmSheet(`Load T${i}?`, `The printer heats T${i} to about 270 °C and feeds the filament from the feeder into the head. A few minutes.`, `Load T${i}`, async () => {
@@ -1000,8 +1015,10 @@ function bedCheck(filename, viaQueue) {
      <div class="actions"><button class="btn primary" id="goPrint" disabled>${viaQueue ? "Start queue" : "Start print"}</button><button class="btn" id="noPrint">Not yet</button></div>
      <p class="note">Starting on top of a finished part can crash the nozzle into it.</p><p class="pnote warnnote" id="filShort" hidden></p>`);
   const ok = b.querySelector("#bedOk"), btn = b.querySelector("#goPrint"), file = viaQueue ? (S.queue[0] || {}).filename : filename;
-  if (file) api("/api/filament-check?file=" + enc(file)).then(r => { if (r.short && r.short.length) {   // warn, never block: the counts are estimates
-    const w = b.querySelector("#filShort"); w.textContent = "A spool may run out mid-print: " + r.short.join("; ") + ". Load a fuller spool, or start anyway if you know it has more."; w.hidden = false; } }).catch(() => {});
+  if (file) api("/api/filament-check?file=" + enc(file)).then(r => {   // warn, never block: the counts and the dryness limits are estimates
+    const say = [r.short && r.short.length ? "A spool may run out mid-print: " + r.short.join("; ") + ". Load a fuller spool, or start anyway if you know it has more." : "",
+                 r.damp && r.damp.length ? "Filament may be damp: " + r.damp.join("; ") + "." : ""].filter(Boolean);
+    if (say.length) { const w = b.querySelector("#filShort"); w.textContent = say.join(" "); w.hidden = false; } }).catch(() => {});
   ok.onchange = () => btn.disabled = !ok.checked;
   b.querySelector("#noPrint").onclick = closeSheet;
   btn.onclick = async () => {
@@ -1327,6 +1344,19 @@ async function live3d() {
 
 /* ---------- designs ---------- */
 let DESIGNS = null;
+// the Now tab's "Ready to print" shelf: designs whose status says Ready and that have real slicer numbers, smallest first.
+// It only opens the design; starting still goes through the bed check like any other print.
+let shelfAsked = false;
+function shelfHtml() {
+  const ready = ((DESIGNS || {}).designs || []).filter(d => /^ready\b/i.test(d.status || "") && d.slice && d.slice.total_g)
+    .sort((a, b) => a.slice.total_g - b.slice.total_g).slice(0, 3);
+  if (!ready.length) return "";
+  return `<div class="shelf"><p class="note" style="margin:12px 0 6px">Ready to print</p><div class="list">${ready.map(d => issueHtml({icon: "queued", id: "",
+    title: `<a href="#designs" data-shelf="${esc(d.bench + ":" + d.id)}">${esc(d.name)}</a>`, detail: esc((d.material || "").split(",")[0]),
+    meta: [String(d.slice.time || "").replace(/ \d+s$/, ""), Math.round(d.slice.total_g) + " g"], acts: ""})).join("")}</div></div>`;
+}
+document.addEventListener("click", e => { const a = e.target.closest("[data-shelf]"); if (!a) return;
+  e.preventDefault(); go("designs"); loadDesigns().then(() => openDesign(a.dataset.shelf)); });
 async function loadDesigns() {
   if (!DESIGNS) { try { DESIGNS = await api("/api/designs"); S.info = await api("/api/info"); } catch (e) { return toast(e.message, true); } }
   $("#dIntro").textContent = `${DESIGNS.designs.length} designs · times and grams are real ${DESIGNS.printer_label} slicer numbers where sliced`;
@@ -1443,6 +1473,7 @@ async function openDesign(key) {
 }
 
 /* ---------- history ---------- */
+let histAll = false; const HIST_FIRST = 12;
 async function loadHistory() {
   loadCosts(); loadTimelapses(); loadGallery();
   try {
@@ -1456,7 +1487,8 @@ async function loadHistory() {
     $("#hStats").innerHTML = [["Prints finished", t.total_jobs ?? "-"], ["This month", month], ["Hours printing", t.total_print_time ? (t.total_print_time / 3600).toFixed(1) : "-"], ["Filament used", t.total_filament_used ? (t.total_filament_used / 1000).toFixed(0) + " m" : "-"]]
       .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
     let lastDay = "";
-    $("#hList").innerHTML = h.jobs.length ? h.jobs.map(j => { const a = accFor(j), d = dayLabel(j.start_time), photos = (FR.jobs || []).includes(runKey(j)), r = R[j.job_id] || {};
+    const shownJobs = histAll ? h.jobs : h.jobs.slice(0, HIST_FIRST);   // a phone scrolled through 60 prints (about 11,000 px) to reach the bottom
+    $("#hList").innerHTML = h.jobs.length ? shownJobs.map(j => { const a = accFor(j), d = dayLabel(j.start_time), photos = (FR.jobs || []).includes(runKey(j)), r = R[j.job_id] || {};
       const shot = r.photo ? "/gallery-photo/" + enc(r.photo) : "", gs = Object.entries(r.grams || {});
       const why = {cancelled: "cancelled", error: "stopped with an error"}[r.result] || "";
       const head = d !== lastDay ? ghead("", d, h.jobs.filter(x => dayLabel(x.start_time) === d).length) : ""; lastDay = d;
@@ -1476,7 +1508,9 @@ async function loadHistory() {
           ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
         acts: (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}">Again</button>` : "")}); }).join("")
+      + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
       : `<div class="empty">No prints yet.</div>`;
+    const hm2 = $("#histMore"); if (hm2) hm2.onclick = () => { histAll = !histAll; loadHistory(); };
   } catch (e) { toast(e.message, true); }
 }
 const histCost = j => { const mat = (j.metadata || {}).filament_type || "";   // the printer's own metres, not the slicer's guess
