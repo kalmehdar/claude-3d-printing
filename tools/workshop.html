@@ -1063,6 +1063,17 @@ function thumbUrl(name, m) {
   const dir = name.includes("/") ? name.slice(0, name.lastIndexOf("/") + 1) : "";
   return M("/server/files/gcodes/" + (dir + t.relative_path).split("/").map(enc).join("/")).replace(/[()'"\\]/g, c => "%" + c.charCodeAt(0).toString(16));   // safe inside url('...')
 }
+// grams into the prime tower (Workshop counts it from the G-code once per file; Orca's U1 footer has no total)
+const gstr = g => g < 10 ? (Math.round(g * 10) / 10) + "" : Math.round(g) + "";
+const purgeTag = m => m.purge_g >= 0.1 ? `<span title="Plastic into the prime tower (tool-change primes and the tower), part of the grams before it">purge ${gstr(m.purge_g)} g</span>` : m.purge_pending ? `<span class="note">purge…</span>` : "";
+const purgeWords = m => m.purge_g >= 0.1 ? `${gstr(m.purge_g)} g into the prime tower (${Object.entries(m.purge_by_head || {}).map(([h, g]) => `${h} ${gstr(g)} g`).join(", ")})${m.tool_changes ? `, ${m.tool_changes} tool changes` : ""}`
+  : m.purge_pending ? "counting…" : "";
+let purgeTimer = 0, purgeTries = 0;
+function purgeLater() {   // the server counts big files in the background: ask again for the ones still pending
+  clearTimeout(purgeTimer); const wait = Object.keys(S.meta).filter(n => S.meta[n].purge_pending);
+  if (!wait.length || purgeTries > 40) return;
+  purgeTimer = setTimeout(async () => { purgeTries++; if (tab !== "files") return; wait.forEach(n => delete S.meta[n]); await ensureMeta(wait); renderFiles(); purgeLater(); }, 8000);
+}
 async function ensureMeta(names) {   // one /api/meta answer for every file still unknown (was one request per file)
   const want = [...new Set(names.filter(n => !S.meta[n]))]; if (!want.length) return;
   let got = {}; try { got = await api("/api/meta?" + want.map(n => "f=" + enc(n)).join("&")); } catch (e) {}
@@ -1077,7 +1088,7 @@ function fileActs(path) {
 async function loadFiles() {
   try { S.files = (await api(M("/server/files/list?root=gcodes"))).sort((a, b) => b.modified - a.modified); }
   catch (e) { return toast(e.message, true); }
-  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles();
+  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles(); purgeTries = 0; purgeLater();
 }
 function renderFiles() {
   const q = $("#fSearch").value.toLowerCase();
@@ -1093,9 +1104,9 @@ function renderFiles() {
       const icon = f.path === now ? "progress" : queued.has(f.path) ? "queued" : "waiting";
       const acts = `${fileActs(f.path)}`;
       return head + issue({icon, id: "F-" + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path, detail: f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "",
-        meta: [m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
+        meta: [m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", purgeTag(m), c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
         acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") +
-          pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""],
+          pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
                ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],
                ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); }).join("")
@@ -1105,7 +1116,7 @@ function renderFiles() {
   box.innerHTML = list.length ? list.map(f => { const m = S.meta[f.path] || {};
     return `<div class="fcard"><div class="img" style="background-image:url('${thumbUrl(f.path, m)}')"></div><div class="body">
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
-      <div class="s">${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}${m.filament_type ? " · " + esc(m.filament_type) : ""}</div>
+      <div class="s">${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}${m.filament_type ? " · " + esc(m.filament_type) : ""}</div>
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
       <div class="acts">${fileActs(f.path)}</div>
     </div></div>`; }).join("") : `<div class="empty">No files${q ? " match" : " on the printer yet"}.</div>`;
