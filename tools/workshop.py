@@ -297,9 +297,11 @@ def loaded_heads():
 ADVICE = [   # printer messages seen on the U1, and what the person should do about them
     (r"failed to return to park position|malfunction after parking", "A head did not go back into its dock after a tool change, so the printer stopped it. Look at the camera and the printer's screen before resuming: plastic caught on that head or its dock keeps it from parking."),
     (r"filament runout", "A head ran out of filament, or its new spool is only parked at the feeder. Load it from the printer's screen, then cancel and restart the print."),
+    (r"load_feeding.*wheel_speed|wheel_speed.*load_feeding", "The feeder could not pull the filament in while loading. Cut the end clean at an angle, check it is not tangled or caught on the spool, then load that head again from the printer's screen."),
     (r"state mismatch|unload_fail|load_fail", "A feeder is in an unexpected state. Check that head on the printer's screen."),
     (r"Probe samples exceed tolerance", "The bed probe got uneven readings, often from something on the plate. Check the bed is clear."),
     (r"auto feeding batch has not yet begun", "A feed step was sent outside a batch; harmless."),
+    (r"SpoolLink: .*no spool found for card", "That head read a spool's RFID card that Spoolman has no spool for. Printing carries on; to track its grams, add the card number to that spool in Spoolman."),
     (r"heater .* not heating|thermal runaway|Heater .* not heating", "A heater fault: switch the printer off and check it before printing again."),
 ]
 
@@ -319,6 +321,44 @@ _alerts = []        # every warning seen, oldest first; the printer's own consol
 
 
 _scanned = [0.0]   # when the console was last read for warnings
+IDLE_HEAT_MIN = 30   # minutes a heater may hold a target with nothing printing before Workshop says so
+_idle_heat = {}      # heater -> when its target went on while idle, or "told" once the warning went out
+
+
+def idle_heat(s, now, since=_idle_heat, minutes=IDLE_HEAT_MIN):
+    """Heaters holding a target while nothing prints, past the limit: [(name, target, minutes)], each once per stretch.
+    Only tells: it never switches a heater off (someone may be loading filament or preheating on the printer's screen)."""
+    busy = s.get("state") in ("printing", "paused")
+    temps = {"bed": s.get("bed") or ""} | {("T" + (k[8:] or "0")): v for k, v in (s.get("heads") or {}).items()}
+    out = []
+    for name, v in temps.items():
+        try:
+            target = float(v.split()[0].split("/")[1])
+        except (IndexError, ValueError):
+            target = 0
+        if busy or target <= 0:
+            since.pop(name, None)
+            continue
+        start = since.setdefault(name, now)
+        if start != "told" and now - start >= minutes * 60:
+            since[name] = "told"
+            out.append((name, int(target), int((now - start) // 60)))
+    return out
+
+
+def warn_idle_heat(s):
+    import printer
+    for name, target, mins in idle_heat(s, time.time()):
+        text = f"{name} has been held at {target}\u00b0 for {mins} min with nothing printing"
+        a = {"t": time.time(), "text": text, "advice": "If nobody is loading filament or about to print, press Heaters off on the Printer tab.", "kind": "idle_heat"}
+        _alerts.append(a)
+        try:
+            with open(ALERT_LOG, "a", encoding="utf-8") as f:
+                f.write(json.dumps(a) + "\n")
+        except OSError:
+            pass
+        record(f"warned: {text}", who="Workshop")
+        printer.push("Heater left on", text + ". " + a["advice"], "warn", click=CFG.get("url"))
 
 
 def scan_alerts():
@@ -381,6 +421,7 @@ def watch_alerts():
         remember_z()   # the bed's last known Z, so it can come up to the camera later without homing
         try:   # a photo per layer while printing, whoever started the job (the page's Layer photos card)
             s = printer.status()
+            warn_idle_heat(s)
             if prev and s["state"] != prev:
                 alert_change(prev, s, was)
             if prev is None:
@@ -866,15 +907,15 @@ def look_at_photo(jpg, layer, plan=None, prompt=None, schema=None, before=None):
 FINISH_PROMPT = """This photo is from the camera inside a Snapmaker U1 3D printer, taken at the last layer of the print {file}, as it finished.
 The camera sits low at the front, at bed level, so it sees the part from the side; glare, the dark textured plate, parked
 tool heads and the white tool head are normal. Judge only what you can see of the finished part:
-- quality: good (nothing wrong you can see), flaws (it finished but shows faults) or failed (spaghetti, a fallen or
-  half-printed part, a large mess)
+- quality: good (you can see the part and nothing is wrong), flaws (it finished but shows faults), failed (spaghetti,
+  a fallen or half-printed part, a large mess) or unclear (you cannot see enough of the part to judge it)
 - flaws: any of stringing, warping (corners lifted), layer_shift, blobs, poor_bridging (sagging overhangs or bridges),
   incomplete, other; empty when good
 - reason: one or two plain sentences on what you see
 - advice: one sentence on what to change next time (a slicer setting, a check, or nothing)
-When the view is unclear, say good and say so in the reason."""
+When you cannot see enough of the part to judge it, say unclear, never good: good tells the family the part is fine."""
 FINISH_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["quality", "flaws", "reason", "advice"],
-                 "properties": {"quality": {"type": "string", "enum": ["good", "flaws", "failed"]},
+                 "properties": {"quality": {"type": "string", "enum": ["good", "flaws", "failed", "unclear"]},
                                 "flaws": {"type": "array", "items": {"type": "string", "enum": ["stringing", "warping", "layer_shift", "blobs",
                                                                                                 "poor_bridging", "incomplete", "other"]}},
                                 "reason": {"type": "string"}, "advice": {"type": "string"}}}
@@ -916,10 +957,10 @@ def finish_look(file, wait=20):
         row.update(v)
         flaws = ", ".join(f.replace("_", " ") for f in v["flaws"])
         record(f"looked at the finished print: {v['quality']}" + (f" ({flaws})" if flaws else ""), file, who="photo watch")
-        if v["quality"] != "good":
+        if v["quality"] in ("flaws", "failed"):   # unclear is the camera's limit, not a fault: no doctor
             print_doctor(file, f"the finished part looked {v['quality']}" + (f" ({flaws})" if flaws else "") + f": {v['reason']}")
         printer.push(f"Claude's look: {v['quality']}" + (f", {flaws}" if flaws else ""), f"{os.path.basename(file or '')}. {v['reason']} {v['advice']}".strip(),
-                     {"good": "good", "flaws": "warn", "failed": "bad"}[v["quality"]], click=CFG.get("url"))
+                     {"good": "good", "flaws": "warn", "failed": "bad"}.get(v["quality"], "info"), click=CFG.get("url"))
     except (OSError, ValueError, KeyError, StopIteration) as e:
         row["error"] = "finished-print look: " + str(e)[:180]
     with open(PHOTO_LOG, "a", encoding="utf-8") as f:
@@ -1462,6 +1503,9 @@ SPOOLS = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", 
 LOW_G = 200   # warn when a spool drops under this (Almehdar register: flag a reorder under 200 g)
 
 
+SPOOL_LOCK = _threading.Lock()   # spools.json is changed by page presses and by the watcher at a print's end
+
+
 def spools(data=None):
     """{"T0": {"spool", "start_g", "used_g", "since"}, ...}: the spool on each head and what it has used; data saves."""
     if data is not None:
@@ -1473,6 +1517,34 @@ def spools(data=None):
         return json.load(open(SPOOLS, encoding="utf-8"))
     except (OSError, ValueError):
         return {}
+
+
+# Days a spool can sit open in a room before it picks up enough water to string (a rule of thumb, not a measurement):
+# PETG strung on 29 Nov from a spool open for days with no dryer. Counted from New spool or the last "Dried".
+DRY_DAYS = {"PLA": 30, "PETG": 7, "TPU": 3, "ABS": 14, "ASA": 14, "PC": 3, "PA": 1, "NYLON": 1, "PVA": 1}
+
+
+def dry_days(material):
+    m = re.sub(r"[^A-Z]", "", str(material or "").upper())
+    return next((d for k, d in DRY_DAYS.items() if m.startswith(k)), 14)
+
+
+def damp_heads(meta, data=None, materials=None, now=None):
+    """Heads this file uses whose spool has been open longer than its material's limit since New spool or Dried:
+    ["T0 PETG open 9 days without drying (limit 7): expect stringing; dry it first"]. Heads with no spool recorded are not judged."""
+    data, now = spools() if data is None else data, time.time() if now is None else now
+    mats = materials or str(meta.get("filament_type") or "").split(";")
+    out = []
+    for i, need in enumerate(meta.get("filament_weight") or []):
+        sp = data.get(f"T{i}")
+        if not need or not sp:
+            continue
+        mat = mats[i] if i < len(mats) else ""
+        days = (now - max(sp.get("since") or 0, sp.get("dried") or 0)) / 86400
+        if days > dry_days(mat):
+            word = "since it was dried" if sp.get("dried") else "without drying"
+            out.append(f"T{i} {mat or 'filament'} open {days:.0f} days {word} (limit {dry_days(mat)}): expect stringing; dry it first")
+    return out
 
 
 def filament_short(meta, data=None, spare=10):
@@ -1503,18 +1575,20 @@ def split_use(actual_mm, meta):
 def take_off_spools(file, actual_mm, meta):
     """After a print: grams off each head's spool, a log line, and a phone alert for any spool now under LOW_G."""
     import printer
-    use, data = split_use(actual_mm, meta), spools()
-    low = []
-    for head, grams in use.items():
-        sp = data.get(head)
-        if not sp:
-            continue
-        sp["used_g"] = round(sp.get("used_g", 0) + grams, 1)
-        left = sp["start_g"] - sp["used_g"]
-        if left < LOW_G <= left + grams:
-            low.append(f'{head} {sp["spool"]}: about {max(left, 0):.0f} g left')
+    use, low = split_use(actual_mm, meta), []
+    with SPOOL_LOCK:
+        data = spools()
+        for head, grams in use.items():
+            sp = data.get(head)
+            if not sp:
+                continue
+            sp["used_g"] = round(sp.get("used_g", 0) + grams, 1)
+            left = sp["start_g"] - sp["used_g"]
+            if left < LOW_G <= left + grams:
+                low.append(f'{head} {sp["spool"]}: about {max(left, 0):.0f} g left')
+        if use:
+            spools(data)
     if use:
-        spools(data)
         record("filament used: " + ", ".join(f"{h} {g} g" for h, g in use.items()), file, who="Workshop")
     if low:
         printer.push("Spool running low", "; ".join(low) + ". Time to reorder (the Almehdar register flags under 200 g).", "warn",
@@ -1527,6 +1601,57 @@ def _get(path, timeout=15):
         return json.load(r)["result"]
 
 
+def starter_lookup():
+    """who(job): the person whose start was logged within two minutes either side of a history job's start time, from the
+    activity log (Workshop and printer.py both write it), or None."""
+    import printer
+    starters = {}
+    try:
+        for line in open(printer.ACTIVITY, encoding="utf-8"):
+            try:
+                a = json.loads(line)
+            except ValueError:
+                continue
+            if a.get("what") in ("started", "started the queue", "started the next queued job") and a.get("detail"):
+                starters[(a["detail"], int(a["t"] // 60))] = a.get("who", "someone")
+    except OSError:
+        pass
+
+    def who(j):
+        t = int((j.get("start_time") or 0) // 60)
+        return next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+    return who
+
+
+RESULT = {"completed": "done", "cancelled": "cancelled", "in_progress": "printing", "error": "error",
+          "klippy_shutdown": "error", "klippy_disconnect": "error", "interrupted": "error"}
+
+
+def history(limit=30, jobs=None, photos=None, who=None):
+    """Past prints, newest first, for the History tab and printer_history: file, start, how long, the result (done,
+    cancelled, error, printing), grams per head (the printer's measured filament shared out in the slicer's per-head
+    proportions: known for every job with slicer metadata, an estimate for a stopped one) and the finished-part photo the
+    gallery took when the bed came up to the camera after that print. Reads only."""
+    if jobs is None:
+        jobs = _get(f"/server/history/list?limit={max(1, min(int(limit), 200))}&order=desc")["jobs"]
+    photos = gallery() if photos is None else photos
+    who = who or starter_lookup()
+    out = []
+    for j in jobs:
+        meta, end = j.get("metadata") or {}, j.get("end_time") or 0
+        grams = split_use(j.get("filament_used") or 0, meta)
+        photo = None
+        if end and j.get("status") == "completed":   # the gallery photo is taken minutes after the end (the bed lifts, then a look)
+            near = [p for p in photos if p.get("file") == j.get("filename") and end - 60 <= (p.get("t") or 0) <= end + 4 * 3600]
+            photo = min(near, key=lambda p: p["t"])["photo"] if near else None
+        out.append({"id": j.get("job_id"), "file": j.get("filename"), "start": j.get("start_time"), "end": end or None,
+                    "duration_s": round(j.get("total_duration") or 0), "printing_s": round(j.get("print_duration") or 0),
+                    "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
+                    "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
+                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True)})
+    return out
+
+
 def insight(kind):
     """The data behind the Printer tab, the cost card and the planner. Reads only."""
     import insights, printer
@@ -1537,20 +1662,7 @@ def insight(kind):
         return {"mesh": insights.mesh(st.get("bed_mesh")), "temps": keep}
     if kind == "costs":
         jobs = _get("/server/history/list?limit=300&order=desc")["jobs"]
-        starters = {}
-        try:   # who pressed start, from the activity log (Workshop and printer.py both write it)
-            for line in open(printer.ACTIVITY, encoding="utf-8"):
-                try:
-                    a = json.loads(line)
-                except ValueError:
-                    continue
-                if a.get("what") in ("started", "started the queue") and a.get("detail"):
-                    starters[(a["detail"], int(a["t"] // 60))] = a.get("who", "someone")
-        except OSError:
-            pass
-        def who(j):   # a start logged within two minutes either side of the job's start time
-            t = int((j.get("start_time") or 0) // 60)
-            return next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+        who = starter_lookup()
         found = {(j.get("filename"), int((j.get("start_time") or 0) // 60)): w for j in jobs if (w := who(j))}
         out = insights.costs(jobs, filament_prices(CFG.get("register")), found)
         out["prints"] = [{**r, "when": r["when"].isoformat(timespec="minutes")} for r in out["prints"][:60]]
@@ -2278,10 +2390,102 @@ def files_meta(names):
                 return n, {}   # not kept: asked again next time
         return n, _meta_cache[key]
     with concurrent.futures.ThreadPoolExecutor(6) as ex:
-        out = dict(ex.map(one, want))
+        out = {n: with_purge(n, mods[n], m) for n, m in ex.map(one, want)}
     if len(_meta_cache) > 500:   # ponytail: drop everything past 500 versions; a real LRU if the printer ever holds that many
         _meta_cache.clear()
     return out
+
+
+PURGE_FILE = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "purge-grams.json")
+_purge = {"cache": None, "todo": [], "busy": False, "failed": set()}
+_purge_lock = _threading.Lock()
+
+
+def _purge_cache():
+    if _purge["cache"] is None:
+        try:
+            _purge["cache"] = json.load(open(PURGE_FILE, encoding="utf-8"))
+        except (OSError, ValueError):
+            _purge["cache"] = {}
+    return _purge["cache"]
+
+
+def purge_grams(file, modified, meta, read=None):
+    """Grams per head a file puts into the prime tower (tool-change primes and the tower itself: plastic for the bin), for
+    the Files list and Claude's file info. Orca's footer on the U1 profile has no tower total, so the G-code is read once
+    (tool_changes counts relative E inside ;TYPE:Prime tower with the file's own filament_density and diameter) and the
+    answer kept on disk per file version. A file using one head has no tower and is never read. None: not counted yet
+    (pass read= to count now; files_meta queues it for the background reader instead)."""
+    used = sum(1 for g in (meta.get("filament_weights") or meta.get("filament_weight") or []) if g and g > 0)
+    if used <= 1:
+        return {"purge_g": 0.0, "purge_by_head": {}}
+    key = f"{file}|{modified}"
+    with _purge_lock:
+        hit = _purge_cache().get(key)
+    if hit is not None or read is None:
+        return hit
+    r = tool_changes(file, read=read)
+    out = {"purge_g": r["tower_g"], "purge_by_head": r["tower_by_head"], "tool_changes": r["total"]}
+    with _purge_lock:
+        cache = _purge_cache()
+        cache[key] = out
+        if len(cache) > 1000:   # ponytail: the oldest half goes; a printer holds tens of files, not thousands
+            for k in list(cache)[:500]:
+                cache.pop(k, None)
+        try:
+            os.makedirs(os.path.dirname(PURGE_FILE), exist_ok=True)
+            write_atomic(PURGE_FILE, json.dumps(cache))
+        except OSError:
+            pass   # kept in memory; counted again after a restart
+    return out
+
+
+def _printing():
+    """True while a print runs or is paused (or the printer can't say): no big downloads from it then."""
+    try:
+        return _get("/printer/objects/query?print_stats=state", timeout=5)["status"]["print_stats"]["state"] in ("printing", "paused")
+    except Exception:
+        return True
+
+
+def _purge_worker():
+    while True:
+        printing = _printing()   # a network ask: never while holding the lock page requests also take
+        with _purge_lock:
+            if not _purge["todo"] or printing:   # while printing the U1's Moonraker serves the print: drop the queue,
+                _purge["todo"].clear()           # the next page ask after the print queues the files again
+                _purge["busy"] = False
+                return
+            file, modified, meta = _purge["todo"].pop(0)
+        try:   # one file at a time: some are 90 MB
+            purge_grams(file, modified, meta, read=moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(file), timeout=600))
+        except OSError as e:   # a dropped or cut-short download: not the file's fault, so it is asked for again later
+            print(f"purge count for {file} interrupted: {e}", flush=True)
+        except Exception as e:   # an odd file: marked so it is not downloaded again, and the worker carries on
+            _purge["failed"].add((file, modified))
+            print(f"purge count for {file} failed: {e}", flush=True)
+
+
+def purge_queue(file, modified, meta):
+    with _purge_lock:
+        if (file, modified) in _purge["failed"] or any(t[0] == file and t[1] == modified for t in _purge["todo"]):
+            return
+        _purge["todo"].append((file, modified, meta))
+        if _purge["busy"]:
+            return
+        _purge["busy"] = True
+    _threading.Thread(target=_purge_worker, daemon=True).start()
+
+
+def with_purge(name, modified, meta):
+    """meta plus purge_g / purge_by_head, or purge_pending while the background reader counts it."""
+    if not meta:
+        return meta
+    p = purge_grams(name, modified, meta)
+    if p is None:
+        purge_queue(name, modified, meta)
+        return {**meta, "purge_pending": (name, modified) not in _purge["failed"]}
+    return {**meta, **p}
 
 
 def proxy_allowed(method, path):
@@ -2786,25 +2990,35 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 meta = _get("/server/files/metadata?filename=" + urllib.parse.quote(f), timeout=10)
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": f"could not read {f}: {e}"})
-            return self.send(200, {"file": f, "short": filament_short(meta)})
+            return self.send(200, {"file": f, "short": filament_short(meta), "damp": damp_heads(meta)})
         if p == "/api/spools":
-            if self.command == "POST":   # a new spool on a head: {head, spool, grams}
+            if self.command == "POST":   # a new spool on a head: {head, spool, grams}; or {head, dried: true} after the dryer
                 try:
                     r = json.loads(self.body() or b"{}")
                     head = str(r.get("head", "")).upper()
                     if not re.fullmatch(r"T[0-3]", head):
                         raise ValueError("head is T0 to T3")
+                    if r.get("dried"):
+                        with SPOOL_LOCK:
+                            data = spools()
+                            if head not in data:
+                                raise ValueError(f"{head} has no spool recorded yet: use New spool first")
+                            data[head]["dried"] = time.time()
+                            spools(data)
+                        record(f"dried the spool on {head}: {data[head]['spool']}", "", who=actor(self))
+                        return self.send(200, data[head])
                     grams = float(r.get("grams") or 1000)
                     if not 10 <= grams <= 5000:
                         raise ValueError("grams is 10 to 5000")
-                    data = spools()
-                    data[head] = {"spool": str(r.get("spool", "")).strip()[:60] or "spool", "start_g": grams, "used_g": 0, "since": time.time()}
-                    spools(data)
+                    with SPOOL_LOCK:
+                        data = spools()
+                        data[head] = {"spool": str(r.get("spool", "")).strip()[:60] or "spool", "start_g": grams, "used_g": 0, "since": time.time()}
+                        spools(data)
                     record(f"new spool on {head}: {data[head]['spool']}, {grams:.0f} g", "", who=actor(self))
                     return self.send(201, data[head])
                 except ValueError as e:
                     return self.send(400, {"error": str(e)})
-            return self.send(200, {"low_g": LOW_G, "heads": spools()})
+            return self.send(200, {"low_g": LOW_G, "heads": spools(), "dry_days": DRY_DAYS})
         if p == "/api/timelapses":   # the printer's own videos (Extended Firmware makes one per print), newest first
             try:
                 files = _get("/server/files/list?root=timelapse")
@@ -2820,6 +3034,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, insight(p.rsplit("/", 1)[1]))
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": f"could not read it: {e}"})
+        if p.startswith("/api/history") and self.command == "GET":   # past prints with result, grams per head and the gallery photo
+            try:
+                n = urllib.parse.parse_qs(urllib.parse.urlparse(p).query).get("limit", ["30"])[0]
+                return self.send(200, history(int(n) if n.isdigit() else 30))
+            except (OSError, ValueError, KeyError) as e:
+                return self.send(502, {"error": f"could not read the printer's history: {e}"})
         if p == "/api/accuracy":   # slicer vs printer from the printer's own history
             try:
                 with moonraker("GET", "/server/history/list?limit=100&order=desc", timeout=15) as r:

@@ -30,6 +30,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/costs` | filament and cost per print, per month and per person who started it |
 | `/api/plan` | the queue as a plan: each job's start and end, and starts that fall in the quiet hours (03:00 to 08:00) |
 | `/api/accuracy` | slicer against printer: time, warm-up minutes and filament ratios from finished prints |
+| `/api/history[?limit=30]` | past prints, newest first: file, start, duration, result (done, cancelled, error, printing), grams per head, who started it, the finished-part photo (`/gallery-photo/<photo>`) |
 | `/api/parts` | the running print's parts (for cancelling one), which is printing, which are cancelled |
 | `/parts-map.png?mark=NAME` | the bed from above with each part's outline, NAME filled red, layer 1 drawn in |
 | `/api/frames[?job=NAME]` | the layer photos of a print, and which prints have them |
@@ -37,6 +38,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/activity` | who did what, newest first |
 | `/api/alerts` | the printer's recent warnings, with advice |
 | `/api/designs` | every design on the benches, with real slicer time and grams |
+| `/api/meta?f=a.gcode&f=b.gcode` | each file's slicer metadata, plus `purge_g` and `purge_by_head`: grams into the prime tower, counted from the G-code once per file version (`purge_pending` while it is being counted) |
 | `/api/requests` | print requests between the two of you |
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |

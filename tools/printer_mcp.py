@@ -248,9 +248,35 @@ def t_cancel_part(a):
     return f'Cancelled {r["cancelled"]}; still printing: {", ".join(r["left"])}.'
 
 
-def t_files(_):
-    files = sorted(mr("GET", "/server/files/list?root=gcodes"), key=lambda f: -f["modified"])[:40]
-    return "\n".join(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(f["modified"]))}  {f["path"]}' for f in files) or "No files."
+def file_line(m):
+    """Time, grams per head and the prime-tower purge from Workshop's /api/meta for one file."""
+    heads = [f"T{i} {g:.0f} g" for i, g in enumerate(m.get("filament_weights") or []) if g and g > 0]
+    out = ([f'{m["estimated_time"] / 60:.0f} min'] if m.get("estimated_time") else []) + heads
+    if m.get("purge_g"):
+        out.append(f'purge {m["purge_g"]:g} g (' + ", ".join(f"{h} {g:g} g" for h, g in (m.get("purge_by_head") or {}).items()) + ")"
+                   + (f', {m["tool_changes"]} tool changes' if m.get("tool_changes") else ""))
+    elif m.get("purge_pending"):
+        out.append("purge still being counted")
+    return ", ".join(out)
+
+
+def t_files(a):
+    files = sorted(mr("GET", "/server/files/list?root=gcodes"), key=lambda f: -f["modified"])
+    if a.get("file"):   # one file in detail
+        f = next((x for x in files if x["path"] == a["file"]), None)
+        if not f:
+            raise ValueError(f'no file called {a["file"]} on the printer; printer_files lists them')
+        m = http("GET", "/api/meta?f=" + q(f["path"])).get(f["path"]) or {}
+        return (f'{f["path"]}: {file_line(m)}. Layer {m.get("layer_height", "?")} mm, {m.get("object_height", "?")} mm tall, '
+                f'material {m.get("filament_type", "?")}. The purge is what goes into the prime tower (tool-change primes and the tower '
+                f"itself); it is part of the head grams, and the U1 firmware's own pre-extrude at each change is not in the G-code.")
+    files = files[:40]
+    try:
+        meta = http("GET", "/api/meta?" + "&".join("f=" + q(f["path"]) for f in files))
+    except (RuntimeError, ValueError):   # an older Workshop without /api/meta: names only
+        meta = {}
+    return "\n".join(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(f["modified"]))}  {f["path"]}'
+                     + (f'  ({file_line(meta[f["path"]])})' if meta.get(f["path"]) else "") for f in files) or "No files."
 
 
 def t_designs(a):
@@ -607,9 +633,16 @@ def t_screen(_):
 
 
 def t_history(a):
-    jobs = mr("GET", f'/server/history/list?limit={int(a.get("count") or 10)}&order=desc')["jobs"]
-    return "\n".join(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(j["start_time"]))}  {j["status"]:<10} '
-                     f'{j["print_duration"] / 60:.0f} min  {j["filament_used"] / 1000:.2f} m  {j["filename"]}' for j in jobs) or "No prints yet."
+    rows = http("GET", f'/api/history?limit={max(1, min(int(a.get("count") or 10), 100))}')
+    lines = []
+    for r in rows:
+        took = r["duration_s"] / 60
+        lines.append(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["start"]))}  {r["result"]:<9} '
+                     + (f'{took // 60:.0f} h {took % 60:02.0f} min' if took >= 60 else f'{took:.0f} min') + f'  {r["file"]}'
+                     + (f'  ({", ".join(f"{h} {g:g} g" for h, g in r["grams"].items())})' if r.get("grams") else "")
+                     + (f'  started by {r["who"]}' if r.get("who") else "")
+                     + (f'  photo: {URL}/gallery-photo/{r["photo"]}' if r.get("photo") else ""))
+    return "\n".join(lines) or "No prints yet."
 
 
 def t_activity(_):
@@ -650,7 +683,8 @@ TOOLS = [
     ("printer_requests", "Print requests between the two of us: with no arguments, the open ones; with what (and qty, colour, note), ask for a print; with id and state (taken, done, dropped), move one along.",
      {"what": {"type": "string"}, "qty": {"type": "integer"}, "colour": {"type": "string"}, "note": {"type": "string"},
       "id": {"type": "integer"}, "state": {"type": "string", "enum": ["open", "taken", "done", "dropped"]}}, t_requests),
-    ("printer_files", "Sliced G-code files on the printer, newest first.", {}, t_files),
+    ("printer_files", "Sliced G-code files on the printer, newest first, with time, grams per head and the prime-tower purge in grams. "
+     "Give file for one file in detail.", {"file": {"type": "string", "description": "one file name from the list, for its details"}}, t_files),
     ("printer_designs", "Designs Claude can slice (from the Print Benches), with real print time and grams where known.",
      {"search": {"type": "string", "description": "words to filter by"}}, t_designs),
     ("printer_design_picture", "A picture of a design from four sides (angled, top, front, side) in its print colours, with its size in mm. Look at it before slicing to check it is the right thing.",
@@ -724,7 +758,9 @@ TOOLS = [
     ("printer_speed", "Set the print speed override (as on the printer screen), 50 to 150 percent; safe mid-print. Say why and watch the next layers after a big change.",
      {"percent": {"type": "integer", "minimum": 50, "maximum": 150}}, t_speed, ["percent"]),
     ("printer_light", "Turn the chamber light on or off.", {"on": {"type": "boolean"}}, t_light),
-    ("printer_history", "Past prints with their real time and filament used.", {"count": {"type": "integer"}}, t_history),
+    ("printer_history", "Past prints, newest first: start time, result (done, cancelled, error), how long it took, grams per head "
+     "(the printer's measured filament in the slicer's per-head shares; an estimate for a stopped print), who started it, and the "
+     "finished-part photo when the gallery took one. Read only.", {"count": {"type": "integer", "description": "how many, 1 to 100 (default 10)"}}, t_history),
     ("printer_activity", "Who did what to the printer recently (from Workshop, Claude and the command line).", {}, t_activity),
     ("printer_warnings", "The printer's warnings and errors, kept even after its own console has scrolled past them, with advice.", {}, t_alerts),
 ]
