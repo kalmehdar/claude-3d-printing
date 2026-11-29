@@ -1503,6 +1503,9 @@ SPOOLS = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", 
 LOW_G = 200   # warn when a spool drops under this (Almehdar register: flag a reorder under 200 g)
 
 
+SPOOL_LOCK = __import__("threading").RLock()   # spools.json is changed by page presses and by the watcher at a print's end
+
+
 def spools(data=None):
     """{"T0": {"spool", "start_g", "used_g", "since"}, ...}: the spool on each head and what it has used; data saves."""
     if data is not None:
@@ -1572,18 +1575,20 @@ def split_use(actual_mm, meta):
 def take_off_spools(file, actual_mm, meta):
     """After a print: grams off each head's spool, a log line, and a phone alert for any spool now under LOW_G."""
     import printer
-    use, data = split_use(actual_mm, meta), spools()
-    low = []
-    for head, grams in use.items():
-        sp = data.get(head)
-        if not sp:
-            continue
-        sp["used_g"] = round(sp.get("used_g", 0) + grams, 1)
-        left = sp["start_g"] - sp["used_g"]
-        if left < LOW_G <= left + grams:
-            low.append(f'{head} {sp["spool"]}: about {max(left, 0):.0f} g left')
+    use, low = split_use(actual_mm, meta), []
+    with SPOOL_LOCK:
+        data = spools()
+        for head, grams in use.items():
+            sp = data.get(head)
+            if not sp:
+                continue
+            sp["used_g"] = round(sp.get("used_g", 0) + grams, 1)
+            left = sp["start_g"] - sp["used_g"]
+            if left < LOW_G <= left + grams:
+                low.append(f'{head} {sp["spool"]}: about {max(left, 0):.0f} g left')
+        if use:
+            spools(data)
     if use:
-        spools(data)
         record("filament used: " + ", ".join(f"{h} {g} g" for h, g in use.items()), file, who="Workshop")
     if low:
         printer.push("Spool running low", "; ".join(low) + ". Time to reorder (the Almehdar register flags under 200 g).", "warn",
@@ -2435,16 +2440,28 @@ def purge_grams(file, modified, meta, read=None):
     return out
 
 
+def _printing():
+    """True while a print runs or is paused (or the printer can't say): no big downloads from it then."""
+    try:
+        return _get("/printer/objects/query?print_stats=state", timeout=5)["status"]["print_stats"]["state"] in ("printing", "paused")
+    except Exception:
+        return True
+
+
 def _purge_worker():
     while True:
         with _purge_lock:
             if not _purge["todo"]:
                 _purge["busy"] = False
                 return
+            if _printing():   # the U1's Moonraker is serving the print: leave the queue, the next page ask after it ends restarts it
+                _purge["todo"].clear()
+                _purge["busy"] = False
+                return
             file, modified, meta = _purge["todo"].pop(0)
-        try:   # one file at a time: some are 90 MB, and the U1's Moonraker also serves the print
+        try:   # one file at a time: some are 90 MB
             purge_grams(file, modified, meta, read=moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(file), timeout=600))
-        except (OSError, ValueError) as e:
+        except Exception as e:   # anything (a cut-short download, an odd file) marks that file, never stops the worker
             _purge["failed"].add((file, modified))
             print(f"purge count for {file} failed: {e}", flush=True)
 
@@ -2982,19 +2999,21 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not re.fullmatch(r"T[0-3]", head):
                         raise ValueError("head is T0 to T3")
                     if r.get("dried"):
-                        data = spools()
-                        if head not in data:
-                            raise ValueError(f"{head} has no spool recorded yet: use New spool first")
-                        data[head]["dried"] = time.time()
-                        spools(data)
+                        with SPOOL_LOCK:
+                            data = spools()
+                            if head not in data:
+                                raise ValueError(f"{head} has no spool recorded yet: use New spool first")
+                            data[head]["dried"] = time.time()
+                            spools(data)
                         record(f"dried the spool on {head}: {data[head]['spool']}", "", who=actor(self))
                         return self.send(200, data[head])
                     grams = float(r.get("grams") or 1000)
                     if not 10 <= grams <= 5000:
                         raise ValueError("grams is 10 to 5000")
-                    data = spools()
-                    data[head] = {"spool": str(r.get("spool", "")).strip()[:60] or "spool", "start_g": grams, "used_g": 0, "since": time.time()}
-                    spools(data)
+                    with SPOOL_LOCK:
+                        data = spools()
+                        data[head] = {"spool": str(r.get("spool", "")).strip()[:60] or "spool", "start_g": grams, "used_g": 0, "since": time.time()}
+                        spools(data)
                     record(f"new spool on {head}: {data[head]['spool']}, {grams:.0f} g", "", who=actor(self))
                     return self.send(201, data[head])
                 except ValueError as e:

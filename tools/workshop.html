@@ -375,7 +375,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
     <button class="tabbtn" data-tab="designs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Designs<span class="key">G D</span></button>
     <button class="tabbtn" data-tab="printer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 18v3h10v-3"/><path d="M17 13h.01"/></svg>Printer<span class="key">G P</span></button>
     <button class="tabbtn" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/></svg>History<span class="key">G H</span></button>
-    <div class="sidefoot">Press <kbd>?</kbd> for shortcuts</div>
+    <div class="sidefoot"><a href="#" onclick="welcome(true);return false">New here?</a> · Press <kbd>?</kbd> for shortcuts</div>
   </nav>
   <main>
     <div class="top"><h1 id="title">Now</h1><span class="pill" id="statePill">Connecting</span><span class="hstat" id="hStat"></span><span class="spacer"></span><span class="note" id="updated"></span><button class="btn sm ghost" id="alertBtn" title="A sound and a pop-up on this computer when a print finishes or pauses">Alerts off</button><button class="btn sm ghost" id="whoBtn" title="Who is using Workshop">You: ?</button></div>
@@ -829,7 +829,8 @@ function render() {
   $("#kLeft").textContent = left != null ? (guess ? "about " : "") + hm(left) : "-";
   $("#kEnd").textContent = left != null ? (guess ? "about " : "") + clock(new Date(Date.now() + left * 1000)) : "-";
   $("#kLeft").parentElement.hidden = $("#kEnd").parentElement.hidden = left == null;   // no dashes once it ends
-  $("#ctlCard").classList.toggle("busy", active); $("#calCard").hidden = active;   // Printer tab: hide what Workshop refuses mid-print
+  $("#ctlCard").classList.toggle("busy", active); $("#calCard").hidden = active;
+  if (active) $("#lastCard").hidden = true;   // loadLast can run before the first status arrives and show the previous print mid-print   // Printer tab: hide what Workshop refuses mid-print
   $("#kDur").textContent = ps.print_duration ? hm(ps.print_duration) : "-";
   const jm = S.meta[ps.filename] || {}, jobCost = cost(jm.filament_weight_total, jm.filament_type);
   const used = ps.filament_used ? (ps.filament_used / 1000).toFixed(1) + "\u00a0m used" : "", grams = jm.filament_weight_total ? Math.round(jm.filament_weight_total) + "\u00a0g" : "";   // "87" and "g" were split across lines
@@ -1362,11 +1363,20 @@ function shelfHtml() {
     meta: [String(d.slice.time || "").replace(/ \d+s$/, ""), Math.round(d.slice.total_g) + " g"], acts: ""})).join("")}</div></div>`;
 }
 document.addEventListener("click", e => { const a = e.target.closest("[data-shelf]"); if (!a) return;
-  e.preventDefault(); go("designs"); loadDesigns().then(() => openDesign(a.dataset.shelf)); });
+  e.preventDefault(); go("designs"); loadDesigns().then(() => { if (DESIGNS) openDesign(a.dataset.shelf); }); });
+let dPrefsRead = false;
+["dBench", "dState", "dGroup"].forEach(id => document.getElementById(id)?.addEventListener("change", () => {
+  try { localStorage.setItem("workshop-dfilters", JSON.stringify(Object.fromEntries(["dBench", "dState", "dGroup"].map(k => [k, $("#" + k).value])))); } catch (e) {} }));
 async function loadDesigns() {
   if (!DESIGNS) { try { DESIGNS = await api("/api/designs"); S.info = await api("/api/info"); } catch (e) { return toast(e.message, true); } }
   $("#dIntro").textContent = `${DESIGNS.designs.length} designs · times and grams are real ${DESIGNS.printer_label} slicer numbers where sliced`;
   const sel = $("#dBench"); if (!sel.options.length) sel.innerHTML = `<option value="">All</option>` + DESIGNS.benches.map((b, i) => `<option value="${i}">${esc(b)}</option>`).join("");
+  const n = k => DESIGNS.designs.filter(d => d.state === k).length;   // the state filter says how many sit in each
+  const keep = $("#dState").value;
+  $("#dState").innerHTML = `<option value="">Any state (${DESIGNS.designs.length})</option>` + [["ready", "Ready"], ["check", "Check first"], ["later", "Later"]].map(([k, w]) => `<option value="${k}">${w} (${n(k)})</option>`).join(""); $("#dState").value = keep;
+  if (!dPrefsRead) { dPrefsRead = true;   // the filters come back as they were left, on this device
+    try { const p = JSON.parse(localStorage.getItem("workshop-dfilters") || "{}");
+      for (const [id, v] of Object.entries(p)) { const el = $("#" + id); if (el && [...el.options].some(o => o.value === v)) el.value = v; } } catch (e) {} }
   renderDesigns();
 }
 function renderDesigns() {
@@ -1388,6 +1398,7 @@ function renderDesigns() {
     box.innerHTML = groups.map(([k, label, hicon, g]) => { if (!g.length) return "";
       return ghead(hicon, label, g.length) + g.map(d => { const icon = iconOf(d), s = d.slice || {}, key = d.bench + ":" + d.id, c = s.total_g ? cost(s.total_g, d.material) : "";
         return issue({icon, id: "D-" + (DESIGNS.designs.indexOf(d) + 1), title: esc(d.name), detail: esc(d.status || ""),
+          tip: {ready: "Ready to print", check: "Check first: a measurement or fit test before the real print", later: "Later: not in the plan now"}[d.state] || "",
           meta: [s.time ? esc(s.time.replace(/ \d+s$/, "")) : "not sliced", s.total_g ? Math.round(s.total_g) + " g" : "", c,
                  d.parts.filter(p => p.printed).map(p => `<i class="mini" style="width:10px;height:10px;border-radius:50%;background:${esc(p.colour)}"></i>`).join(" "),
                  `<i class="mini" data-mini="${esc(key)}"></i>`],
@@ -1599,11 +1610,23 @@ function askWho(force) {
     <div class="actions"><button class="btn" data-w="Khalid">Khalid</button><button class="btn" data-w="Mohamed">Mohamed</button></div>
     <div class="field" style="margin-top:12px"><label for="wOther">Someone else</label><input id="wOther" maxlength="24"></div>
     <div class="actions"><button class="btn primary" id="wSave">Save</button></div>`);
-  const save = n => { n = (n || "").trim().slice(0, 24); if (!n) return; try { localStorage.setItem("workshop-user", n); } catch (e) {} $("#whoBtn").textContent = "You: " + n; closeSheet(); };
+  const save = n => { n = (n || "").trim().slice(0, 24); if (!n) return; try { localStorage.setItem("workshop-user", n); } catch (e) {} $("#whoBtn").textContent = "You: " + n; closeSheet(); welcome(); };
   b.querySelectorAll("[data-w]").forEach(x => x.onclick = () => save(x.dataset.w));
   b.querySelector("#wSave").onclick = () => save(b.querySelector("#wOther").value);
 }
 $("#whoBtn").onclick = () => askWho(true);
+// a first visit on a device: what each tab is for and the one rule that matters, once; "New here?" in the sidebar shows it again
+function welcome(force) {
+  try { if (!force && localStorage.getItem("workshop-welcomed")) return; localStorage.setItem("workshop-welcomed", "1"); } catch (e) { if (!force) return; }
+  const b = openSheet("Welcome to Workshop", `<p style="margin:0 0 12px">Workshop runs the Snapmaker U1 from any phone or laptop at home. Each tab does one job:</p>
+    ${pkv([["Now", "what is printing, the camera, and the four heads with their filament"], ["Queue", "prints waiting their turn, and Requests: ask for something with your name on it"],
+      ["Files", "everything already sliced on the printer; Print or Queue from here"], ["Designs", "the family's designs with real print times and grams; Ready ones can go straight on"],
+      ["Printer", "maintenance, fans, the light and the bed mesh"], ["History", "every print, how it went, who started it"]])}
+    <p class="note" style="margin:14px 0 6px"><b>The one rule:</b> a print starts only when someone says the bed is empty and the camera agrees. When a print finishes, let it cool, flex the plate, take the part off and press <b>I took it off</b> so the next person knows.</p>
+    <p class="note" style="margin:0 0 12px">Workshop never moves the printer on its own. Moving, heating and homing are for whoever is standing at it.</p>
+    <div class="actions"><button class="btn primary" id="wcOk">Got it</button></div>`);
+  b.querySelector("#wcOk").onclick = closeSheet;
+}
 $("#pushHide").onclick = () => { try { localStorage.setItem("workshop-push-done", "1"); } catch (e) {} $("#pushCard").hidden = true; };
 const FEED = {load_finish: ["in", "In the head"], preload_finish: ["parked", "Parked at feeder"], unload_finish: ["empty", "Empty"],
   load_flushing: ["parked", "Loading..."], unload_fail: ["parked", "Unload failed"], load_fail: ["parked", "Load failed"]};
