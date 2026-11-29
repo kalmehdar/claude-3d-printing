@@ -168,7 +168,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
 .slot .tip{font:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
-.slot .dry{margin-left:6px;color:var(--dim)}.slot .dry.damp{color:var(--warn)}
+.slot .dry{margin-left:6px;color:var(--dim)}.slot .hg.doubt{opacity:.45;text-decoration:line-through}.slot .dry.damp{color:var(--warn)}
 .ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
 .hdots{display:inline-flex;gap:3px;align-items:center}.hdots i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5)}
 .hneed{color:var(--warn)}
@@ -864,9 +864,9 @@ function render() {
     const dry = sp && !odd ? dryness(sp, (tc.filament_type || [])[i]) : null;
     const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm${odd ? "" : " ghost"}" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
-      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
+      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.raw] || FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.raw] || FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
-      <span class="hg${sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
+      <span class="hg${odd ? " doubt" : sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
       ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>`; }).join("");
   $("#temps").innerHTML = `Bed <b>${Math.round(s.heater_bed.temperature)}°</b>${s.heater_bed.target ? " / " + Math.round(s.heater_bed.target) + "°" : ""}`;
   const led = s["led cavity_led"]; const lit = led && led.color_data && led.color_data[0].some(v => v > 0);
@@ -963,8 +963,9 @@ async function loadSpools() { try { S.spools = await api("/api/spools"); } catch
 // the material Workshop's spool record names when the printer reports a different one ("PETG"), else "": a spool swapped
 // on the printer's screen without New spool here leaves grams and open days counting the old spool (29 Nov: T0/T1)
 function spoolMismatch(name, type) {
-  const said = String(name || "").toUpperCase().match(/\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b/), t = String(type || "").toUpperCase();
-  return said && t && !t.startsWith(said[1]) ? said[1] : "";
+  const said = String(name || "").toUpperCase().match(/\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b/), t = String(type || "").toUpperCase().replace(/^NYLON/, "PA");
+  if (!said || !t || t === "NONE") return "";   // NONE: no type set on the printer, nothing to compare
+  return t.startsWith(said[1].replace("NYLON", "PA")) ? "" : said[1];
 }
 // how long a head's spool has been open since New spool or Dried, against its material's rule-of-thumb limit (server DRY_DAYS)
 function dryness(sp, mat) {
@@ -1639,7 +1640,8 @@ function welcome(force) {
 $("#pushHide").onclick = () => { try { localStorage.setItem("workshop-push-done", "1"); } catch (e) {} $("#pushCard").hidden = true; };
 const FEED = {load_finish: ["in", "In the head"], preload_finish: ["parked", "Parked at feeder"], unload_finish: ["empty", "Empty"],
   load_flushing: ["parked", "Loading..."], unload_fail: ["parked", "Unload failed"], load_fail: ["parked", "Load failed"]};
-const FEED_TIP = {parked: "The filament sits at the feeder but not in the head, so a print that needs this head stops. Press Load (when nothing is printing), or load it from the printer's screen. If it says failed, cut the end clean at an angle and try again.",
+const FEED_TIP = {load_flushing: "The printer is loading this head now and pushing out the old colour. Wait for it to say In the head.",
+  parked: "The filament sits at the feeder but not in the head, so a print that needs this head stops. Press Load (when nothing is printing), or load it from the printer's screen. If it says failed, cut the end clean at an angle and try again.",
   empty: "No filament in this head. Put a spool on the back, feed the end in until the feeder grabs it, then press New spool here with its weight."};
 function feedState(i) {
   const s = S.status || {}, ch = (s["filament_feed left"] || {})["extruder" + i] || (s["filament_feed right"] || {})["extruder" + i];
