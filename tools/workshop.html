@@ -165,6 +165,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 .qcard .chead,.rqcard .chead{align-items:center;flex-wrap:wrap}.qcard .chead .spacer{flex:1}
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
+.hbad{color:var(--bad)}
 .rqform{display:grid;grid-template-columns:minmax(0,2fr) 64px minmax(0,1fr) minmax(0,1.4fr) auto;grid-template-areas:"what qty col note ask";gap:8px;margin:4px 0 10px}
 .rqform input{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}
 #rqWhat{grid-area:what}#rqQty{grid-area:qty}#rqColour{grid-area:col}#rqNote{grid-area:note}#rqAdd{grid-area:ask}
@@ -1405,23 +1406,31 @@ async function loadHistory() {
   try {
     await loadAccuracy();
     if (!FR.jobs) await loadFrames();
-    const [h, tot] = await Promise.all([api(M("/server/history/list?limit=60&order=desc")), api(M("/server/history/totals")).catch(() => null)]);
+    const [h, tot, rich] = await Promise.all([api(M("/server/history/list?limit=60&order=desc")), api(M("/server/history/totals")).catch(() => null),
+      api("/api/history?limit=60").catch(() => [])]);   // result, grams per head, who started it, the gallery photo (an older Workshop: none)
+    const R = Object.fromEntries((rich || []).map(r => [r.id, r]));
     const t = tot?.job_totals || {};
     const month = h.jobs.filter(j => new Date(j.start_time * 1000).getMonth() === new Date().getMonth() && j.status === "completed").length;
     $("#hStats").innerHTML = [["Prints finished", t.total_jobs ?? "-"], ["This month", month], ["Hours printing", t.total_print_time ? (t.total_print_time / 3600).toFixed(1) : "-"], ["Filament used", t.total_filament_used ? (t.total_filament_used / 1000).toFixed(0) + " m" : "-"]]
       .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
     let lastDay = "";
-    $("#hList").innerHTML = h.jobs.length ? h.jobs.map(j => { const a = accFor(j), d = dayLabel(j.start_time), photos = (FR.jobs || []).includes(runKey(j));
+    $("#hList").innerHTML = h.jobs.length ? h.jobs.map(j => { const a = accFor(j), d = dayLabel(j.start_time), photos = (FR.jobs || []).includes(runKey(j)), r = R[j.job_id] || {};
+      const shot = r.photo ? "/gallery-photo/" + enc(r.photo) : "", gs = Object.entries(r.grams || {});
+      const why = {cancelled: "cancelled", error: "stopped with an error"}[r.result] || "";
       const head = d !== lastDay ? ghead("", d, h.jobs.filter(x => dayLabel(x.start_time) === d).length) : ""; lastDay = d;
       return head + issue({icon: JOB_SI[j.status] || "queued", id: "P-" + parseInt(j.job_id, 16), title: esc(j.filename.replace(/\.gcode$/i, "")),
-        detail: a ? `slicer ${hm(j.metadata.estimated_time)}, took ${hm(j.total_duration)} · filament ${Math.round(a.filament * 100)}%` : "",
+        detail: [why ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}</span>` : "", r.who ? "by " + esc(r.who) : "",
+                 a ? `slicer ${hm(j.metadata.estimated_time)}, took ${hm(j.total_duration)} · filament ${Math.round(a.filament * 100)}%` : ""].filter(Boolean).join(" · "),
         tip: j.status.replace("_", " "),
-        meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : [hm(j.print_duration), (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
-               j.metadata && thumbUrl(j.filename, j.metadata) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, j.metadata)}')"></i>` : ""],
-        panel: (j.metadata && thumbUrl(j.filename, j.metadata) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, j.metadata)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") + pkv([["Status", esc(j.status.replace("_", " "))], ["Started", day(j.start_time)],
+        meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : [hm(j.print_duration), r.total_g ? `<span title="${esc(gs.map(([k, g]) => `${k} ${g} g`).join(", "))}">${Math.round(r.total_g)} g</span>` : (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
+               shot ? `<i class="mini" style="background-image:url('${shot}');background-size:cover"></i>` : j.metadata && thumbUrl(j.filename, j.metadata) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, j.metadata)}')"></i>` : ""],
+        panel: (shot ? `<img src="${shot}" alt="The finished part on the bed" style="width:100%;border-radius:8px;display:block;margin-bottom:12px">`
+                : j.metadata && thumbUrl(j.filename, j.metadata) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, j.metadata)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "")
+          + pkv([["Result", esc(r.result ? {done: "finished", printing: "printing now", cancelled: "cancelled", error: "stopped with an error"}[r.result] || r.result : j.status.replace("_", " "))], ["Started by", esc(r.who || "")], ["Started", day(j.start_time)],
           ["Finished", j.end_time && j.status !== "in_progress" ? day(j.end_time) : ""], ["Printing time", j.status === "in_progress" ? "printing now" : hm(j.print_duration)],
           ["Overall", j.status === "in_progress" ? "" : hm(j.total_duration)], ["Slicer said", j.metadata?.estimated_time ? hm(j.metadata.estimated_time) : ""],
           ["Filament", (j.filament_used / 1000).toFixed(1) + " m" + (histCost(j) ? " · " + histCost(j) : "")],
+          ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
           ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
         acts: (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}">Again</button>` : "")}); }).join("")

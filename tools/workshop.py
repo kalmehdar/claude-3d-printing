@@ -1527,6 +1527,57 @@ def _get(path, timeout=15):
         return json.load(r)["result"]
 
 
+def starter_lookup():
+    """who(job): the person whose start was logged within two minutes either side of a history job's start time, from the
+    activity log (Workshop and printer.py both write it), or None."""
+    import printer
+    starters = {}
+    try:
+        for line in open(printer.ACTIVITY, encoding="utf-8"):
+            try:
+                a = json.loads(line)
+            except ValueError:
+                continue
+            if a.get("what") in ("started", "started the queue", "started the next queued job") and a.get("detail"):
+                starters[(a["detail"], int(a["t"] // 60))] = a.get("who", "someone")
+    except OSError:
+        pass
+
+    def who(j):
+        t = int((j.get("start_time") or 0) // 60)
+        return next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+    return who
+
+
+RESULT = {"completed": "done", "cancelled": "cancelled", "in_progress": "printing", "error": "error",
+          "klippy_shutdown": "error", "klippy_disconnect": "error", "interrupted": "error"}
+
+
+def history(limit=30, jobs=None, photos=None, who=None):
+    """Past prints, newest first, for the History tab and printer_history: file, start, how long, the result (done,
+    cancelled, error, printing), grams per head (the printer's measured filament shared out in the slicer's per-head
+    proportions: known for every job with slicer metadata, an estimate for a stopped one) and the finished-part photo the
+    gallery took when the bed came up to the camera after that print. Reads only."""
+    if jobs is None:
+        jobs = _get(f"/server/history/list?limit={max(1, min(int(limit), 200))}&order=desc")["jobs"]
+    photos = gallery() if photos is None else photos
+    who = who or starter_lookup()
+    out = []
+    for j in jobs:
+        meta, end = j.get("metadata") or {}, j.get("end_time") or 0
+        grams = split_use(j.get("filament_used") or 0, meta)
+        photo = None
+        if end and j.get("status") == "completed":   # the gallery photo is taken minutes after the end (the bed lifts, then a look)
+            near = [p for p in photos if p.get("file") == j.get("filename") and end - 60 <= (p.get("t") or 0) <= end + 4 * 3600]
+            photo = min(near, key=lambda p: p["t"])["photo"] if near else None
+        out.append({"id": j.get("job_id"), "file": j.get("filename"), "start": j.get("start_time"), "end": end or None,
+                    "duration_s": round(j.get("total_duration") or 0), "printing_s": round(j.get("print_duration") or 0),
+                    "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
+                    "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
+                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True)})
+    return out
+
+
 def insight(kind):
     """The data behind the Printer tab, the cost card and the planner. Reads only."""
     import insights, printer
@@ -1537,20 +1588,7 @@ def insight(kind):
         return {"mesh": insights.mesh(st.get("bed_mesh")), "temps": keep}
     if kind == "costs":
         jobs = _get("/server/history/list?limit=300&order=desc")["jobs"]
-        starters = {}
-        try:   # who pressed start, from the activity log (Workshop and printer.py both write it)
-            for line in open(printer.ACTIVITY, encoding="utf-8"):
-                try:
-                    a = json.loads(line)
-                except ValueError:
-                    continue
-                if a.get("what") in ("started", "started the queue") and a.get("detail"):
-                    starters[(a["detail"], int(a["t"] // 60))] = a.get("who", "someone")
-        except OSError:
-            pass
-        def who(j):   # a start logged within two minutes either side of the job's start time
-            t = int((j.get("start_time") or 0) // 60)
-            return next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+        who = starter_lookup()
         found = {(j.get("filename"), int((j.get("start_time") or 0) // 60)): w for j in jobs if (w := who(j))}
         out = insights.costs(jobs, filament_prices(CFG.get("register")), found)
         out["prints"] = [{**r, "when": r["when"].isoformat(timespec="minutes")} for r in out["prints"][:60]]
@@ -2820,6 +2858,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(200, insight(p.rsplit("/", 1)[1]))
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": f"could not read it: {e}"})
+        if p.startswith("/api/history") and self.command == "GET":   # past prints with result, grams per head and the gallery photo
+            try:
+                n = urllib.parse.parse_qs(urllib.parse.urlparse(p).query).get("limit", ["30"])[0]
+                return self.send(200, history(int(n) if n.isdigit() else 30))
+            except (OSError, ValueError, KeyError) as e:
+                return self.send(502, {"error": f"could not read the printer's history: {e}"})
         if p == "/api/accuracy":   # slicer vs printer from the printer's own history
             try:
                 with moonraker("GET", "/server/history/list?limit=100&order=desc", timeout=15) as r:

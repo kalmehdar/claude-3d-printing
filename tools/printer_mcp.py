@@ -607,9 +607,16 @@ def t_screen(_):
 
 
 def t_history(a):
-    jobs = mr("GET", f'/server/history/list?limit={int(a.get("count") or 10)}&order=desc')["jobs"]
-    return "\n".join(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(j["start_time"]))}  {j["status"]:<10} '
-                     f'{j["print_duration"] / 60:.0f} min  {j["filament_used"] / 1000:.2f} m  {j["filename"]}' for j in jobs) or "No prints yet."
+    rows = http("GET", f'/api/history?limit={max(1, min(int(a.get("count") or 10), 100))}')
+    lines = []
+    for r in rows:
+        took = r["duration_s"] / 60
+        lines.append(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["start"]))}  {r["result"]:<9} '
+                     + (f'{took // 60:.0f} h {took % 60:02.0f} min' if took >= 60 else f'{took:.0f} min') + f'  {r["file"]}'
+                     + (f'  ({", ".join(f"{h} {g:g} g" for h, g in r["grams"].items())})' if r.get("grams") else "")
+                     + (f'  started by {r["who"]}' if r.get("who") else "")
+                     + (f'  photo: {URL}/gallery-photo/{r["photo"]}' if r.get("photo") else ""))
+    return "\n".join(lines) or "No prints yet."
 
 
 def t_activity(_):
@@ -724,7 +731,9 @@ TOOLS = [
     ("printer_speed", "Set the print speed override (as on the printer screen), 50 to 150 percent; safe mid-print. Say why and watch the next layers after a big change.",
      {"percent": {"type": "integer", "minimum": 50, "maximum": 150}}, t_speed, ["percent"]),
     ("printer_light", "Turn the chamber light on or off.", {"on": {"type": "boolean"}}, t_light),
-    ("printer_history", "Past prints with their real time and filament used.", {"count": {"type": "integer"}}, t_history),
+    ("printer_history", "Past prints, newest first: start time, result (done, cancelled, error), how long it took, grams per head "
+     "(the printer's measured filament in the slicer's per-head shares; an estimate for a stopped print), who started it, and the "
+     "finished-part photo when the gallery took one. Read only.", {"count": {"type": "integer", "description": "how many, 1 to 100 (default 10)"}}, t_history),
     ("printer_activity", "Who did what to the printer recently (from Workshop, Claude and the command line).", {}, t_activity),
     ("printer_warnings", "The printer's warnings and errors, kept even after its own console has scrolled past them, with advice.", {}, t_alerts),
 ]
