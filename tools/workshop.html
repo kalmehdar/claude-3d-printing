@@ -64,6 +64,7 @@ main{padding:0 28px 40px;max-width:1320px;width:100%;min-width:0}
 .pip{position:relative;aspect-ratio:16/9;overflow:hidden;border-top:1px solid rgba(255,255,255,.1);background:#0b0c0e}
 .pip.full{position:absolute;inset:0;aspect-ratio:auto;border:0;z-index:2}
 .pip .viewer{height:100%;border-radius:0}
+.pip.wait{aspect-ratio:auto;height:46px}.pip.wait .camtools{display:none}   /* loading or failed: a slim strip, not an empty 16:9 box */
 .fold>summary{list-style:none;cursor:pointer;display:flex;align-items:center;justify-content:space-between}
 .fold>summary::-webkit-details-marker{display:none}
 .fold>summary h2{margin:0}
@@ -294,7 +295,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
 .spark{display:grid;grid-template-columns:120px 1fr 64px;gap:8px;align-items:center;font-size:12.5px;margin:4px 0}
 .spark svg{width:100%;height:28px}
 .mesh{display:grid;gap:2px;margin:4px 0 10px}
-.mesh i{display:grid;place-items:center;aspect-ratio:1.4;border-radius:3px;font:500 10.5px ui-monospace,Menlo,monospace;color:#fff;font-style:normal}
+.mesh i{display:grid;place-items:center;aspect-ratio:2.2;border-radius:3px;font:500 10.5px ui-monospace,Menlo,monospace;color:#fff;font-style:normal}
 .tchart{width:100%;height:150px;display:block}
 .tlegend{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--dim);margin-top:6px}
 .tlegend b{font-weight:500;color:var(--text);font-variant-numeric:tabular-nums}
@@ -831,7 +832,7 @@ function render() {
   $("#ctlCard").classList.toggle("busy", active); $("#calCard").hidden = active;   // Printer tab: hide what Workshop refuses mid-print
   $("#kDur").textContent = ps.print_duration ? hm(ps.print_duration) : "-";
   const jm = S.meta[ps.filename] || {}, jobCost = cost(jm.filament_weight_total, jm.filament_type);
-  const used = ps.filament_used ? (ps.filament_used / 1000).toFixed(1) + " m used" : "", grams = jm.filament_weight_total ? Math.round(jm.filament_weight_total) + " g" : "";
+  const used = ps.filament_used ? (ps.filament_used / 1000).toFixed(1) + "\u00a0m used" : "", grams = jm.filament_weight_total ? Math.round(jm.filament_weight_total) + "\u00a0g" : "";   // "87" and "g" were split across lines
   $("#kFilL").textContent = jobCost ? "Cost" : "Filament";   // the print's cost up front: slicer grams at the spool's price (23 Nov)
   // the prime tower (tool-change purges and the tower itself) from the same read as the tool changes: plastic for the bin
   const tw = active && S.tc && S.tcFor === ps.filename && S.tc.tower_g >= 1 ? S.tc.tower_g : 0;
@@ -1132,9 +1133,12 @@ async function loadFiles() {
   catch (e) { filesErr = e.message; if (!(S.files || []).length) S.files = []; renderFiles(); return; }   // a blank tab said nothing when the printer was offline
   renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles(); purgeTries = 0; purgeLater();
 }
+let filesAll = false; const FILES_FIRST = 30;
 function renderFiles() {
   const q = $("#fSearch").value.toLowerCase();
   const list = (S.files || []).filter(f => f.path.toLowerCase().includes(q));
+  const shown = q || filesAll ? list : list.slice(0, FILES_FIRST);   // 90 files was one very long page; a search still looks at all of them
+  const more = list.length > FILES_FIRST && !q ? `<button class="btn sm ghost" id="filesMore" style="margin:8px 0 0 12px">${filesAll ? "Show fewer" : `Show all (${list.length})`}</button>` : "";
   const none = filesErr && !list.length ? `<div class="empty">Can't reach the printer, so its files can't be listed. It may be off or restarting.<div class="actions" style="justify-content:center;margin-top:10px"><button class="btn sm" id="fRetry">Try again</button></div></div>`
     : `<div class="empty">${q ? `No file names contain "${esc(q)}".` : "No files on the printer yet. Drop one above, or slice a design from Designs."}</div>`;
   const box = $("#fCards"), asList = fView() === "list";
@@ -1143,7 +1147,7 @@ function renderFiles() {
   if (asList) {   // Linear-style rows by day; the file printing now and queued files are marked
     const now = S.status?.print_stats?.filename, queued = new Set((S.queue || []).map(j => j.filename));
     let last = "";
-    box.innerHTML = list.map((f, i) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
+    box.innerHTML = shown.map((f, i) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
       const head = d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; last = d;
       const icon = f.path === now ? "progress" : queued.has(f.path) ? "waiting" : "file";   // every file had the dashed "waiting" circle
       const acts = `${fileActs(f.path)}`, fh = fileHeads(m);
@@ -1155,22 +1159,23 @@ function renderFiles() {
           pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
                ["Heads", esc(fh.words) + (fh.need.length ? `<br><span class="hneed">${esc(fh.need.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],
-               ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); }).join("")
+               ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); }).join("") + more
       || none;
     return;
   }
-  box.innerHTML = list.length ? list.map(f => { const m = S.meta[f.path] || {};
+  box.innerHTML = list.length ? shown.map(f => { const m = S.meta[f.path] || {};
     return `<div class="fcard"><div class="img" style="background-image:url('${thumbUrl(f.path, m)}')"></div><div class="body">
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
       <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).need.length ? `<div class="s hneed">${esc(fileHeads(m).need.join("; "))}</div>` : ""}
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
       <div class="acts">${fileActs(f.path)}</div>
-    </div></div>`; }).join("") : none;
+    </div></div>`; }).join("") + more : none;
 }
 const fView = () => { try { return localStorage.getItem("workshop-fview") || "list"; } catch (e) { return "list"; } };
 document.querySelectorAll("[data-fview]").forEach(x => x.onclick = () => { try { localStorage.setItem("workshop-fview", x.dataset.fview); } catch (e) {} renderFiles(); });
 $("#fSearch").oninput = renderFiles; $("#fRefresh").onclick = () => { S.meta = {}; loadFiles(); };
 $("#fCards").addEventListener("click", e => {
+  if (e.target.closest("#filesMore")) { filesAll = !filesAll; return renderFiles(); }
   const b = e.target.closest("button"); if (!b) return;
   if (b.id === "fRetry") return loadFiles();
   if (b.dataset.prev) previewGcode(b.dataset.prev);
@@ -1304,7 +1309,7 @@ async function live3d() {
   if (!active) { if (!card.hidden) { card.hidden = true; } return; }
   card.hidden = false;
   if (L3.file !== ps.filename && !L3.busy) {
-    L3.busy = true; L3.file = ps.filename; L3.layer = -1; $("#l3Stamp").textContent = "3D: loading the toolpath";
+    L3.busy = true; L3.file = ps.filename; L3.layer = -1; $("#l3Stamp").textContent = "3D: loading the toolpath"; card.classList.add("wait");
     if (L3.v) { L3.v.dispose(); $("#l3").innerHTML = ""; L3.v = null; }
     try {
       const r = await fetch("/api/toolpath?file=" + enc(ps.filename));   // Workshop's small outline, not the whole G-code
@@ -1322,6 +1327,7 @@ async function live3d() {
       L3.head = new THREE.Mesh(new THREE.SphereGeometry(1.6, 16, 12), new THREE.MeshBasicMaterial({color: 0xffb347}));
       v.scene.add(L3.ghost, L3.solid, L3.head);
       const bedMm = (DESIGNS && DESIGNS.bed) || 270; v.bed(bedMm, bedMm / 2, bedMm / 2);
+      card.classList.remove("wait");   // the viewer's ResizeObserver picks up the full size
       gs.computeBoundingBox(); L3.box = gs.boundingBox; v.frame(L3.box);
       $("#l3Reset").onclick = () => v.frame(L3.box);
       $("#l3Swap").onclick = () => { const big = $("#l3Card").classList.toggle("full"); $("#l3Swap").textContent = big ? "Video" : "Large";
@@ -1757,11 +1763,13 @@ async function loadPrinter() {
     const m = h.mesh;
     if (!m.rows.length) $("#meshBox").textContent = "No mesh yet: the printer probes the bed at the start of each print.";
     else {
-      const span = Math.max(Math.abs(m.min), Math.abs(m.max), 0.05);
-      const cell = v => { const t = v / span, c = t >= 0 ? `rgba(235,93,93,${(0.25 + 0.75 * t).toFixed(2)})` : `rgba(94,158,240,${(0.25 + 0.75 * -t).toFixed(2)})`;
+      // colour by distance from this bed's own average on a fixed scale: an all-positive but flat mesh (0.1 mm spread) read as
+      // a wall of alarming red when red meant "above zero" scaled to the largest value
+      const all = m.rows.flat(), mean = all.reduce((a, b) => a + b, 0) / all.length, span = Math.max(0.2, (m.max - m.min) / 2);
+      const cell = v => { const t = Math.max(-1, Math.min(1, (v - mean) / span)), c = t >= 0 ? `rgba(235,93,93,${(0.12 + 0.8 * t).toFixed(2)})` : `rgba(94,158,240,${(0.12 + 0.8 * -t).toFixed(2)})`;
         return `<i style="background:${c}" title="${v.toFixed(3)} mm">${(v >= 0 ? "+" : "") + v.toFixed(2)}</i>`; };
       $("#meshBox").innerHTML = `<div class="mesh" style="grid-template-columns:repeat(${m.rows[0].length},1fr)">${m.rows.slice().reverse().map(r => r.map(cell).join("")).join("")}</div>
-        <div class="note">Spread <b>${m.range} mm</b> (lowest ${m.min}, highest ${m.max}): ${esc(m.verdict)}. Back of the bed at the top; red is high, blue is low.
+        <div class="note">Spread <b>${m.range} mm</b> (lowest ${m.min}, highest ${m.max}): ${esc(m.verdict)}. Back of the bed at the top; red sits higher than the bed's average, blue lower, and pale means within a few hundredths of a millimetre.
         The U1 probes only the area it is about to print, so a small part shows a small mesh.</div>`;
     }
     const COL = {heater_bed: "#f0bf4c", extruder: "#e2dedb", extruder1: "#8a8d95", extruder2: "#eb5d5d", extruder3: "#5e9ef0", "temperature_sensor cavity": "#4cb782"};
