@@ -1765,7 +1765,9 @@ function welcome(force) {
     <div class="actions"><button class="btn primary" id="wcOk">Got it</button></div>`);
   b.querySelector("#wcOk").onclick = closeSheet;
 }
-$("#pushHide").onclick = () => { try { localStorage.setItem("workshop-push-done", "1"); } catch (e) {} $("#pushCard").hidden = true; };
+// v2 (30 Nov): the card comes back once on every device; the phone that hid it had never subscribed. Subscribe or Hide ends it.
+const pushSeen = () => { try { localStorage.setItem("workshop-push-done-v2", "1"); } catch (e) {} $("#pushCard").hidden = true; };
+$("#pushHide").onclick = pushSeen; $("#pushLink").addEventListener("click", () => setTimeout(pushSeen, 500));
 const FEED = {load_finish: ["in", "In the head"], preload_finish: ["parked", "Parked at feeder"], unload_finish: ["empty", "Empty"],
   load_flushing: ["parked", "Loading..."], unload_fail: ["parked", "Unload failed"], load_fail: ["parked", "Load failed"]};
 const FEED_TIP = {load_flushing: "The printer is loading this head now and pushing out the old colour. Wait for it to say In the head.",
@@ -2181,7 +2183,7 @@ api("/api/info").then(i => { S.info = i; if (tab === "files" && S.files) renderF
   if (location.protocol === "https:") for (const k of ["live_camera", "printer_screen"])   // behind Caddy: the same https name serves /webcam and /screen
     if (i[k] && i[k].startsWith("http:")) { const u = new URL(i[k]); i[k] = u.pathname + u.search; }
   if (location.protocol === "https:" && i.live_relay) i.live_camera = i.live_relay;   // the relay serves many viewers; the printer itself serves one
-  let pushDone = false; try { pushDone = localStorage.getItem("workshop-push-done") === "1"; } catch (e) {}
+  let pushDone = false; try { pushDone = localStorage.getItem("workshop-push-done-v2") === "1"; } catch (e) {}
   if (i.push && !pushDone) { $("#pushCard").hidden = false; $("#pushLink").href = i.push; }
   S.boot = i.boot;
   if (i.live_camera) { $("#camMode").hidden = false; camSet(camPref()); }
