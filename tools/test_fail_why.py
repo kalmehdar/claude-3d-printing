@@ -26,3 +26,6 @@ jobs = [{"job_id": "00A1", "filename": "a.gcode", "status": "cancelled", "start_
 rows = workshop.history(jobs=jobs, photos=[], who=lambda j: "")
 assert rows[0]["why"] == "layer shift" and rows[1]["why"] is None
 print("ok")
+assert workshop.past_reasons("a.gcode", rows + [{"file": "a.gcode", "why": "layer shift"}, {"file": "b.gcode", "why": "spaghetti"}]) \
+    == {"layer shift": 2}
+print("ok past reasons")
