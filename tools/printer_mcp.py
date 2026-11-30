@@ -387,6 +387,9 @@ def t_queue(a):
     if act == "remove":
         mr("DELETE", "/server/job_queue/job?job_ids=" + q(a["job_id"]))
         return "Removed."
+    if act == "first":   # by job id, so a list read a minute ago cannot drop or repeat jobs
+        mr("POST", "/server/job_queue/jump?job_id=" + q(a["job_id"]))
+        return "Moved to the front: it prints next."
     if act == "hold":
         mr("POST", "/server/job_queue/pause")
         return "Queue held."
@@ -396,7 +399,7 @@ def t_queue(a):
         http("POST", "/api/bed")   # as printer_start does: the person said it is empty, so Workshop's bed check lets it through
         mr("POST", "/server/job_queue/start")
         return "Started the next job; the queue is held again behind it."
-    raise RuntimeError("action is list, add, remove, hold or start")
+    raise RuntimeError("action is list, add, remove, first, hold or start")
 
 
 def t_plate(a):
@@ -707,8 +710,9 @@ TOOLS = [
      {"spaghetti": {"type": "boolean", "description": "true on, false off"},
       "sensitivity": {"type": "string", "enum": ["low", "high"]}}, t_detector),
     ("printer_cancel", "Cancel the current print (it cannot be resumed). Confirm with the person first unless the print is failing.", {}, t_simple("cancel")),
-    ("printer_queue", "The job queue: list, add a file, remove a job, hold the queue, or start the next job (bed_clear needed).",
-     {"action": {"type": "string", "enum": ["list", "add", "remove", "hold", "start"]}, "filename": {"type": "string"},
+    ("printer_queue", "The job queue: list, add a file, remove a job, move a job to the front (first, by job_id), hold the queue, "
+     "or start the next job (bed_clear needed).",
+     {"action": {"type": "string", "enum": ["list", "add", "remove", "first", "hold", "start"]}, "filename": {"type": "string"},
       "job_id": {"type": "string"}, "bed_clear": {"type": "boolean"}}, t_queue, ["action"]),
     ("printer_unload", "Unload a head's filament back to its spool (Snapmaker U1), or all heads. Not during a print.",
      {"head": {"type": "string", "description": "T0 to T3, or all"}}, t_unload, ["head"]),
