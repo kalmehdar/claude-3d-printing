@@ -1524,7 +1524,7 @@ async function loadHistory() {
           ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
           ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
-        acts: (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}">Again</button>` : "")}); }).join("")
+        acts: (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
       + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
       : `<div class="empty">No prints yet.</div>`;
     const hm2 = $("#histMore"); if (hm2) hm2.onclick = () => { histAll = !histAll; loadHistory(); };
@@ -1840,8 +1840,8 @@ async function loadCosts() {
   const months = Object.entries(c.months).sort().reverse(), people = Object.entries(c.people).sort((a, b) => b[1].grams - a[1].grams);
   if (!months.length) return;
   $("#costCard").hidden = false;
-  const table = (head, rows) => `<table class="ctable"><tr><th>${head}</th><th>Prints</th><th>Filament</th><th>Cost</th></tr>${rows.map(([k, v]) => `<tr><td>${esc(k)}</td><td>${v.prints}</td><td>${v.grams} g</td><td>£${v.cost.toFixed(2)}</td></tr>`).join("")}</table>`;
-  $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v]))}</div><div>${table("Who started it", people)}</div></div>
+  const table = (head, rows) => `<table class="ctable"><tr><th>${head}</th><th>Prints</th><th>Filament</th><th>Cost</th></tr>${rows.map(([k, v, who]) => `<tr><td>${esc(k)}${who ? `<br><small class="note">${esc(who)}</small>` : ""}</td><td>${v.prints}</td><td>${v.grams} g</td><td>£${v.cost.toFixed(2)}</td></tr>`).join("")}</table>`;
+  $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v, Object.entries((c.month_people || {})[k] || {}).sort((a, b) => b[1].prints - a[1].prints).map(([w, x]) => `${w} ${x.prints}`).join(" · ")]))}</div><div>${table("Who started it", people)}</div></div>
     <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Someone" means the start was not logged with a name.</p>`;
 }
 async function loadPlan() {
