@@ -701,14 +701,22 @@ def load(which):
         call("/printer/gcode/script?script=" + urllib.parse.quote("AUTO_FEEDING_BATCH ACTION=STOP"), "POST")
 
 
+BED_ONLY = re.compile(r"(?i)^(?:N\d+\s*)?(M73|M140|M190|G4|SET_PRINT_STATS_INFO|SET_LED)(\s|$)")
+
+
+def only_heats_bed(text):
+    """A drying run, judged by what the file does, never by its name: every command only heats or turns off the bed,
+    waits, or sets the light or the progress. Anything else (a move, homing, a head change, a macro) and it is a print."""
+    cmds = [c for c in (line.split(";")[0].strip() for line in text.splitlines()) if c]
+    return bool(cmds) and all(BED_ONLY.match(c) for c in cmds)
+
+
 def heads_not_loaded(filename):
     """Snapmaker U1: heads the file uses whose feeder does not report load_finish (filament only parked at the feeder
     runs out at the first move). Empty on printers without feeders."""
     import re
     text = call("/server/files/gcodes/" + urllib.parse.quote(filename), raw=True, timeout=120).decode(errors="replace")
-    heads = sorted({int(t) for t in re.findall(r"^T([0-3])\s*$", text, re.M)}) or [0]
-    if not re.search(r"^\s*G[0-3](\s|$)", text, re.M):   # no move at all (a drying run): nothing extrudes, the spools may be off the heads
-        heads = []
+    heads = [] if only_heats_bed(text) else sorted({int(t) for t in re.findall(r"^T([0-3])\s*$", text, re.M)}) or [0]   # a drying run needs no head loaded
     problems = [f"T{i} not loaded into the head ({channel_state(i)})" for i in heads if channel_state(i) not in (None, "load_finish")]
     bed = re.search(r"^M1[49]0 S(\d+)", text, re.M)   # the first bed command, wait or not (the start G-code's)
     if bed and bed.group(1) == "0":   # a plate type the filament has no temperature for: it would print on a cold bed
