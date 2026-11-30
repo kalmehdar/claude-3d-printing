@@ -1630,21 +1630,21 @@ async function loadHistory() {
       const why = {cancelled: "cancelled", error: "stopped with an error"}[r.result] || "";
       const head = d !== lastDay ? ghead("", d, h.jobs.filter(x => dayLabel(x.start_time) === d).length) : ""; lastDay = d;
       return head + issue({icon: JOB_SI[j.status] || "queued", id: "P-" + parseInt(j.job_id, 16), title: esc(j.filename.replace(/\.gcode$/i, "")),
-        detail: [why ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}</span>` : "", r.who ? "by " + esc(r.who) : "",
+        detail: [why ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}${r.why ? ": " + esc(r.why) : ""}</span>` : "", r.who ? "by " + esc(r.who) : "",
                  a ? `slicer ${hm(j.metadata.estimated_time)}, took ${hm(j.total_duration)} · filament ${Math.round(a.filament * 100)}%` : ""].filter(Boolean).join(" · "),
         tip: j.status.replace("_", " "),
         meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : [hm(j.print_duration), r.total_g ? `<span title="${esc(gs.map(([k, g]) => `${k} ${g} g`).join(", "))}">${Math.round(r.total_g)} g</span>` : (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
                shot ? `<i class="mini" style="background-image:url('${shot}');background-size:cover"></i>` : j.metadata && thumbUrl(j.filename, j.metadata) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, j.metadata)}')"></i>` : ""],
         panel: (shot ? `<img src="${shot}" alt="The finished part on the bed" style="width:100%;border-radius:8px;display:block;margin-bottom:12px">`
                 : j.metadata && thumbUrl(j.filename, j.metadata) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, j.metadata)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "")
-          + pkv([["Result", esc(r.result ? {done: "finished", printing: "printing now", cancelled: "cancelled", error: "stopped with an error"}[r.result] || r.result : j.status.replace("_", " "))], ["Started by", esc(r.who || "")], ["Started", day(j.start_time)],
+          + pkv([["Result", esc(r.result ? {done: "finished", printing: "printing now", cancelled: "cancelled", error: "stopped with an error"}[r.result] || r.result : j.status.replace("_", " "))], ["What went wrong", esc(r.why || "")], ["Started by", esc(r.who || "")], ["Started", day(j.start_time)],
           ["Finished", j.end_time && j.status !== "in_progress" ? day(j.end_time) : ""], ["Printing time", j.status === "in_progress" ? "printing now" : hm(j.print_duration)],
           ["Overall", j.status === "in_progress" ? "" : hm(j.total_duration)], ["Slicer said", j.metadata?.estimated_time ? hm(j.metadata.estimated_time) : ""],
           ["Filament", (j.filament_used / 1000).toFixed(1) + " m" + (histCost(j) ? " · " + histCost(j) : "")],
           ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
           ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
-        acts: (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
+        acts: (why ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
       + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
       : `<div class="empty">No prints yet.</div>`;
     const hm2 = $("#histMore"); if (hm2) hm2.onclick = () => { histAll = !histAll; loadHistory(); };
@@ -1719,7 +1719,15 @@ $("#calSave").onclick = async () => {
 };
 const runKey = j => (j.filename.split("/").pop().replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^\.+/, "") || "job") + "-" + j.job_id;   // matches printer.run_folder
 $("#hList").addEventListener("click", e => { const p = e.target.closest("[data-photos]"); if (p) return openPhotos(p.dataset.photos);
+  const w = e.target.closest("[data-why]"); if (w) return whySheet(w.dataset.why, w.dataset.file);
   const b = e.target.closest("[data-again]"); if (b) addToQueue(b.dataset.again); });
+// one tap on what went wrong with a stopped print, so History and Claude can see patterns (Khalid, 30 Nov)
+const WHY_REASONS = ["came off the bed", "spaghetti", "stringing or blobs", "layer shift", "not extruding or clogged", "wrong filament or colour", "cancelled on purpose", "something else"];
+function whySheet(jobId, file) {
+  const b = openSheet("What went wrong?", `<p class="note">${esc(file.replace(/\.gcode$/i, ""))}</p><div class="actions" style="flex-wrap:wrap">${WHY_REASONS.map(w => `<button class="btn" data-pick="${esc(w)}">${esc(w[0].toUpperCase() + w.slice(1))}</button>`).join("")}</div>`);
+  b.querySelectorAll("[data-pick]").forEach(x => x.onclick = async () => {
+    try { await post("/api/why", {job_id: jobId, why: x.dataset.pick}); toast("Saved"); closeSheet(); loadHistory(); } catch (err) { toast(err.message, true); } });
+}
 
 
 /* ---------- who, head states, banner, alerts, activity ---------- */
@@ -1780,7 +1788,7 @@ function renderBanner() {
     else if (ps.state === "error") { cls = "bad"; text = "The last print stopped with an error"; sub = ps.message || (fresh[0] && fresh[0].text) || ""; }
     else { cls = ""; text = S.queue.length ? `Ready. Next in the queue: ${S.queue[0].filename}` : "Ready for a print"; }
     const due = (S.maint || []).filter(m => m.due);   // maintenance only nags when the printer is idle
-    if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Maintenance due: ${due.length} job${due.length > 1 ? "s" : ""}.`; if (!cls) cls = "warn"; showMaint = true; }
+    if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Due: ${due.map(m => m.what.split(":")[0]).join("; ")}.`; if (!cls) cls = "warn"; showMaint = true; }
     if (S.plate) sub = (sub ? sub + " " : "") + (S.plate !== "smooth" ? "Textured plate on." : (() => { const tc = S.status.print_task_config || {}; return (tc.filament_type || []).some((t, i) => /PETG/i.test(t) && (!tc.filament_exist || tc.filament_exist[i])); })() ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Smooth plate on.");
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
