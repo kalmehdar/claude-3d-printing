@@ -483,6 +483,20 @@ def morning_lines(b, maint, heads, queue, low_g=None):
     return out
 
 
+def needs_now(b):
+    """morning_lines with the queue and maintenance read now; a slow or odd printer answer just leaves its line out."""
+    try:
+        queue = [j for j in _get("/server/job_queue/status", timeout=5).get("queued_jobs") or [] if j.get("filename")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        queue = []
+    try:
+        maint = maintenance()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        maint = []
+    heads = {h: v for h, v in spools().items() if isinstance(v, dict)}
+    return morning_lines(b, maint, heads, queue)
+
+
 def morning_sent():
     """(date, bed record time) of the last morning summary, from MORNING."""
     try:
@@ -506,15 +520,7 @@ def morning_summary(now=None):
     os.makedirs(os.path.dirname(MORNING), exist_ok=True)
     with open(MORNING, "w", encoding="utf-8") as f:
         f.write(f'{today} {(b.get("t") or 0) if b.get("state") == "part waiting" else 0}')
-    try:
-        queue = _get("/server/job_queue/status", timeout=10).get("queued_jobs") or []
-    except (OSError, ValueError, KeyError):
-        queue = []
-    try:   # a slow printer must not cost the whole day's summary
-        maint = maintenance()
-    except (OSError, ValueError, KeyError):
-        maint = []
-    lines = morning_lines(b, maint, spools(), queue)
+    lines = needs_now(b)
     if not lines:
         return None
     record("morning summary: " + " ".join(lines), who="Workshop")
@@ -3177,6 +3183,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 plate(name, who=actor(self))
                 record(f"put the {name} plate on", "", who=actor(self))
             return self.send(200, plate())
+        if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
+            try:
+                return self.send(200, needs_now(bed()))
+            except Exception as e:   # always an answer, never a dropped connection
+                return self.send(502, {"error": str(e)})
         if p == "/api/maintenance":   # GET the list; POST {"task"} marks one done (who did it is logged)
             try:
                 task = str(json.loads(self.body() or b"{}").get("task", "")) if self.command == "POST" else None
