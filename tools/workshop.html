@@ -1660,7 +1660,7 @@ function renderBanner() {
     else { cls = ""; text = S.queue.length ? `Ready. Next in the queue: ${S.queue[0].filename}` : "Ready for a print"; }
     const due = (S.maint || []).filter(m => m.due);   // maintenance only nags when the printer is idle
     if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Maintenance due: ${due.length} job${due.length > 1 ? "s" : ""}.`; if (!cls) cls = "warn"; showMaint = true; }
-    if (S.plate) sub = (sub ? sub + " " : "") + (S.plate !== "smooth" ? "Textured plate on." : ((S.status.print_task_config || {}).filament_type || []).some(t => /PETG/i.test(t)) ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Smooth plate on.");
+    if (S.plate) sub = (sub ? sub + " " : "") + (S.plate !== "smooth" ? "Textured plate on." : (() => { const tc = S.status.print_task_config || {}; return (tc.filament_type || []).some((t, i) => /PETG/i.test(t) && (!tc.filament_exist || tc.filament_exist[i])); })() ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Smooth plate on.");
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
