@@ -70,7 +70,7 @@ main{padding:0 28px 40px;max-width:1320px;width:100%;min-width:0}
 .fold>summary h2{margin:0}
 .fold>summary::after{content:"Show";font-size:12px;color:var(--dim)}
 .fold[open]>summary::after{content:"Hide"}
-.ffold{grid-column:1/-1;border-top:1px solid var(--line)!important}.ffold>.issue{border-top:1px solid var(--line)}.fold.ffold[open]>summary{margin-bottom:0}.ffold>summary{background:var(--panel2);padding-right:14px}.ffold>summary .ghead{flex:1;background:none}.ffold>.cards{margin-top:10px}
+.ffold .tidy{padding:10px 14px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}.ffold{grid-column:1/-1;border-top:1px solid var(--line)!important}.ffold>.issue{border-top:1px solid var(--line)}.fold.ffold[open]>summary{margin-bottom:0}.ffold>summary{background:var(--panel2);padding-right:14px}.ffold>summary .ghead{flex:1;background:none}.ffold>.cards{margin-top:10px}
 .fold[open]>summary{margin-bottom:10px}
 .pip .stamp{position:absolute;left:6px;bottom:6px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.6);padding:1px 6px;border-radius:5px}
 .pip .camtools{position:absolute;right:6px;top:6px;display:flex;gap:4px}
@@ -1146,7 +1146,11 @@ function renderFiles() {
   // files sliced for a filament no head holds (old PETG jobs once PLA went in) fold away at the bottom; a search shows everything
   const other = q ? [] : all.filter(f => f.path !== now && !queued.has(f.path) && S.meta[f.path] && fileHeads(S.meta[f.path]).need.length);
   const list = other.length ? all.filter(f => !other.includes(f)) : all;
-  const fold = inner => other.length ? `<details class="fold ffold"${filesFold ? " open" : ""}><summary>${ghead("", "Needs a different filament on a head", other.length)}</summary>${inner}</details>` : "";
+  // old ones whose model is kept can go: Slice again makes them back in a minute or two
+  const stale = other.filter(f => f.modified < Date.now() / 1000 - TIDY_DAYS * 86400 && modelOf(f.path));
+  const tidy = stale.length ? `<div class="tidy note">${stale.length} of these ${stale.length > 1 ? "are" : "is"} over ${TIDY_DAYS} days old and can be sliced again any time. <button class="btn sm ghost danger" id="tidyGo">Delete ${stale.length > 1 ? "those " + stale.length : "it"}</button></div>` : "";
+  tidyList = stale.map(f => f.path);
+  const fold = inner => other.length ? `<details class="fold ffold"${filesFold ? " open" : ""}><summary>${ghead("", "Needs a different filament on a head", other.length)}</summary>${tidy}${inner}</details>` : "";
   const shown = q || filesAll ? list : list.slice(0, FILES_FIRST);   // 90 files was one very long page; a search still looks at all of them
   const more = list.length > FILES_FIRST && !q ? `<button class="btn sm ghost" id="filesMore" style="margin:8px 0 0 12px">${filesAll ? "Show fewer" : `Show all (${list.length})`}</button>` : "";
   const none = filesErr && !list.length ? `<div class="empty">Can't reach the printer, so its files can't be listed. It may be off or restarting.<div class="actions" style="justify-content:center;margin-top:10px"><button class="btn sm" id="fRetry">Try again</button></div></div>`
@@ -1181,13 +1185,18 @@ function renderFiles() {
     </div></div>`; };
   box.innerHTML = all.length ? shown.map(card).join("") + more + fold(`<div class="cards">${other.map(card).join("")}</div>`) : none;
 }
-let filesFold = false;   // the folded group stays open across the re-renders a poll causes
+let filesFold = false, tidyList = [];
+const TIDY_DAYS = 14;   // the folded group stays open across the re-renders a poll causes
 document.addEventListener("toggle", e => { if (e.target.classList?.contains("ffold")) filesFold = e.target.open; }, true);
 const fView = () => { try { return localStorage.getItem("workshop-fview") || "list"; } catch (e) { return "list"; } };
 document.querySelectorAll("[data-fview]").forEach(x => x.onclick = () => { try { localStorage.setItem("workshop-fview", x.dataset.fview); } catch (e) {} renderFiles(); });
 $("#fSearch").oninput = renderFiles; $("#fRefresh").onclick = () => { S.meta = {}; loadFiles(); };
 $("#fCards").addEventListener("click", e => {
   if (e.target.closest("#filesMore")) { filesAll = !filesAll; return renderFiles(); }
+  if (e.target.closest("#tidyGo")) { const names = tidyList.slice();
+    return confirmSheet(`Delete ${names.length} old file${names.length > 1 ? "s" : ""}?`, `They are removed from the printer's storage. Each one's model stays on the Workshop computer, so Slice again can make it back. ${names.map(n => n.replace(/\.gcode$/i, "")).join(", ")}`,
+      "Delete", async () => { let n = 0; for (const f of names) { try { await api(M("/server/files/gcodes/" + f.split("/").map(enc).join("/")), {method: "DELETE"}); n++; } catch (err) { toast(err.message, true); } }
+        toast(`Deleted ${n}`); loadFiles(); }); }
   const b = e.target.closest("button"); if (!b) return;
   if (b.id === "fRetry") return loadFiles();
   if (b.dataset.prev) previewGcode(b.dataset.prev);
