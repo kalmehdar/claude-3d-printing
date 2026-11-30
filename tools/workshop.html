@@ -720,7 +720,9 @@ function proxyPress(e) {
   const id = panelId, row = id && document.querySelector(`.issue[data-pid="${CSS.escape(id)}"]`); if (!row) return;
   const sel = "button" + Object.keys(b.dataset).map(k => `[data-${k.replace(/[A-Z]/g, c => "-" + c.toLowerCase())}="${CSS.escape(b.dataset[k])}"]`).join("");
   const src = row.querySelector(sel); if (!src) return;
-  src.click(); if (!wide()) closeSheet();
+  src.click();
+  if (sheet.open && !$("#sheetBody").dataset.pid) return;   // the button opened its own sheet (Remind me, What went wrong?): leave it up
+  if (!wide()) closeSheet();
   setTimeout(() => { if (panelId === id) PANELS[id] && document.querySelector(`.issue[data-pid="${CSS.escape(id)}"]`) ? openPanel(id) : closePanel(); }, 900);
 }
 $("#pBody").addEventListener("click", proxyPress);
