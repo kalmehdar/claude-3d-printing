@@ -421,6 +421,39 @@ def warn_idle_heat(s):
         printer.push("Heater left on", text + ". " + a["advice"], "warn", click=CFG.get("url"))
 
 
+BED_NUDGE_H = 2      # hours a finished part may sit on the bed before Workshop reminds the phones
+_bed_told = set()    # bed records (their time) already nudged about
+
+
+def london_hour(t):
+    """The hour at home: the Workshop box runs on UTC, an hour behind London in summer."""
+    try:
+        import datetime
+        import zoneinfo
+        return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo("Europe/London")).hour
+    except Exception:   # no time-zone data on the box: its own clock
+        return time.localtime(t).tm_hour
+
+
+def bed_nudge(b, now, told=_bed_told, hours=BED_NUDGE_H):
+    """A reminder when a part has sat on the bed for hours (29 Nov: turbo-granny sat there from 23:02 into the morning and
+    nobody could print). Once per part, and only between 08:00 and 22:00 so a late finish is not a push in the night."""
+    t = b.get("t") or 0
+    if b.get("state") != "part waiting" or t in told or now - t < hours * 3600 or not 8 <= london_hour(now) < 22:
+        return None
+    told.add(t)
+    name = (b.get("file") or "A print").removesuffix(".gcode")
+    return f"{name} has been on the bed for {int((now - t) // 3600)} h. Take it off and tap \"I took it off\" so the next print can start."
+
+
+def warn_bed_waiting():
+    import printer
+    text = bed_nudge(bed(), time.time())
+    if text:
+        record("reminded: part still on the bed", who="Workshop")
+        printer.push("Part still on the bed", text, "info", click=CFG.get("url"))
+
+
 def scan_alerts():
     """Copy new warnings and errors from the printer's console into the alert history (kept on disk)."""
     _scanned[0] = time.time()
@@ -489,6 +522,11 @@ def watch_alerts():
             if s["state"] in ("complete", "cancelled", "error", "standby") and _WATCH_PAUSED:
                 watch_paused(None, drop=True)   # no run is going: a pause left from a restart mid-pause can't gate the next one
             prev = s["state"]
+            if s["state"] not in ("printing", "paused"):
+                try:   # its own guard: a fault here must not skip the photos and alerts below
+                    warn_bed_waiting()
+                except Exception as e:
+                    print("bed reminder failed:", e, flush=True)
             if s["state"] == "printing" and s.get("active_head") and head and s["active_head"] != head:
                 head_check = True
             head = s.get("active_head") if s["state"] == "printing" else None
