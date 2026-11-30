@@ -458,11 +458,27 @@ def t_health(_):
     return f"Temperatures now (C): {temps}.\n{mesh}."
 
 
-def t_spools(_):
-    r = http("GET", "/api/spoolman")
-    if not r["spools"]:
-        return r.get("note") or "No spools in Spoolman."
-    return "\n".join(f'{x["head"] or "#" + str(x["id"])}: {x["name"]}, {x["left_g"]} g left, {x["used_g"]} g used' + (" - REORDER" if x["low"] else "")
+def t_spools(a):
+    head = str(a.get("head") or "").upper()
+    if head and a.get("left") is not None:   # the person weighed it: grams of filament left (scale minus empty spool)
+        sp = http("POST", "/api/spools", {"head": head, "left": a["left"]})
+        return f'{head} {sp["spool"]}: set to {a["left"]:.0f} g left.'
+    if head and a.get("grams"):   # a new (or part-used) spool put on a head
+        sp = http("POST", "/api/spools", {"head": head, "spool": a.get("spool") or "", "grams": a["grams"]})
+        return f'{head}: new spool {sp["spool"]}, counting from {sp["start_g"]:.0f} g.'
+    if any(a.get(k) not in (None, "") for k in ("head", "left", "spool", "grams")):   # half a request must not read as done
+        raise RuntimeError("to set a spool give head and left (weighed), or head, spool and grams (put on)")
+    own = http("GET", "/api/spools")   # Workshop's own count (what each print really used)
+    lines = [f'{h} {v.get("spool", "")}: about {max(0, v.get("start_g", 0) - v.get("used_g", 0)):.0f} g left'
+             + (" - LOW" if v.get("start_g", 0) - v.get("used_g", 0) < own.get("low_g", 200) else "")
+             for h, v in sorted(own.get("heads", {}).items())]
+    try:
+        r = http("GET", "/api/spoolman")
+    except RuntimeError:
+        r = {"spools": []}
+    if not r.get("spools"):
+        return "\n".join(lines) or (r.get("note") or "No spools recorded yet: put one on with head, spool and grams.")
+    return "\n".join(["Workshop's count:", *lines, "", "Spoolman:"] if lines else ["Spoolman:"]) + "\n" + "\n".join(f'{x["head"] or "#" + str(x["id"])}: {x["name"]}, {x["left_g"]} g left, {x["used_g"]} g used' + (" - REORDER" if x["low"] else "")
                      for x in r["spools"])
 
 
@@ -745,7 +761,11 @@ TOOLS = [
      {"name": {"type": "string", "description": "the part's name from printer_parts"}, "person_said_yes": {"type": "boolean", "description": "true only after the person saw the marked picture and said yes"}}, t_cancel_part,
      ["name", "person_said_yes"]),
     ("printer_health", "Printer health: every heater's temperature and target now, and the last bed mesh (spread and whether the bed is flat enough).", {}, t_health),
-    ("printer_spools", "The spools in Spoolman, head by head: grams left, used, and which need reordering (under 200 g).", {}, t_spools),
+    ("printer_spools", "The spool on each head and about how many grams are left (Workshop counts what each print really used; "
+     "Spoolman too if set up). To correct one after the person weighed it: head and left (scale reading minus the empty spool, "
+     "never a guess). For a spool put on a head: head, spool (name, e.g. Snapmaker PLA red) and grams on it.",
+     {"head": {"type": "string", "enum": ["T0", "T1", "T2", "T3"]}, "left": {"type": "number", "description": "grams of filament left, from a scale"},
+      "spool": {"type": "string"}, "grams": {"type": "number", "description": "grams on a spool just put on"}}, t_spools),
     ("printer_costs", "Filament and cost per month and per person who started the prints, from the printer's own measure.", {}, t_costs),
     ("printer_plan", "The queue as a plan: when each job would start and finish after the current print, and any that would start in the quiet hours (03:00 to 08:00, when no new print starts).", {}, t_plan),
     ("printer_maintenance", "The printer's maintenance jobs (wash the plate, grease the rods, ...) with how far each is into its "
