@@ -1098,6 +1098,18 @@ $("#rqAdd").onclick = async () => {
 };
 $("#rqList").addEventListener("click", async e => { const b = e.target.closest("[data-rq]"); if (!b) return;
   try { await post("/api/requests", {id: +b.dataset.rq, state: b.dataset.to}); loadRequests(); } catch (err) { toast(err.message, true); } });
+// a phone alert when it is time: the job goes to the front, a person checks the bed and presses Start queue; nothing starts by itself
+function remindSheet(jobId, file) {
+  const b = openSheet("Remind me to start it", `<p class="note">${esc(file.replace(/\.gcode$/i, ""))}: at this time Workshop moves it to the front of the queue and sends a phone alert. You check the bed is empty and press Start queue. Nothing starts on its own, and if the printer is busy then, the alert waits until it is free.</p>
+    <div class="field"><label for="remAt">Time</label><input id="remAt" type="time" value="08:00"></div>
+    <div class="actions"><button class="btn primary" id="remSave">Remind me</button><button class="btn" id="remCancel">Cancel</button></div>`);
+  b.querySelector("#remCancel").onclick = closeSheet;
+  b.querySelector("#remSave").onclick = async () => {
+    const [h, m] = (b.querySelector("#remAt").value || "08:00").split(":").map(Number), at = new Date(); at.setHours(h, m || 0, 0, 0);
+    if (at <= new Date()) at.setDate(at.getDate() + 1);   // a time already gone today means tomorrow
+    try { await post("/api/remind", {job_id: jobId, file, at: at.getTime() / 1000}); toast(`Reminder ${at.toLocaleString("en-GB", {weekday: "short", hour: "2-digit", minute: "2-digit"})}`); closeSheet(); loadQueue(); }
+    catch (e) { toast(e.message, true); } };
+}
 async function loadQueue() {
   loadPlan();
   loadRequests();
@@ -1107,22 +1119,25 @@ async function loadQueue() {
     $("#qState").textContent = `${q.queue_state === "ready" ? "Running" : q.queue_state === "paused" ? "On hold" : q.queue_state} · ${S.queue.length} job${S.queue.length === 1 ? "" : "s"}`;
     $("#qStart").hidden = q.queue_state === "ready" || !S.queue.length; $("#qPause").hidden = q.queue_state !== "ready";
     if (tab !== "queue") return;
-    const [, qwho] = await Promise.all([ensureMeta(S.queue.map(j => j.filename)), api("/api/queue-who").catch(() => ({}))]);   // who added each job, when it was logged
+    const [, qwho, rem] = await Promise.all([ensureMeta(S.queue.map(j => j.filename)), api("/api/queue-who").catch(() => ({})), api("/api/remind").catch(() => [])]);   // who added each job; start reminders
+    const remOf = id => (rem || []).find(x => x.job_id === id);
     $("#qList").innerHTML = S.queue.length ? S.queue.map((j, i) => { const m = S.meta[j.filename] || {};
       return (i ? "" : ghead("queued", "Up next", S.queue.length)) + issue({icon: "queued", id: "Q-" + (i + 1), title: esc(j.filename.replace(/\.gcode$/i, "")), tip: j.filename,
-        meta: [S.plan && S.plan[i] && S.plan[i].file === j.filename ? `<span class="ptime">${clock(new Date(S.plan[i].start))} to ${clock(new Date(S.plan[i].end))}</span>` : "", m.estimated_time ? hm(m.estimated_time) : "time unknown", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", cost(m.filament_weight_total, m.filament_type), short(j.time_added) + (qwho[j.job_id] ? " · " + esc(qwho[j.job_id]) : ""),
+        meta: [remOf(j.job_id) ? `<span class="hneed">reminder ${clock(new Date(remOf(j.job_id).at * 1000))}</span>` : "", S.plan && S.plan[i] && S.plan[i].file === j.filename ? `<span class="ptime">${clock(new Date(S.plan[i].start))} to ${clock(new Date(S.plan[i].end))}</span>` : "", m.estimated_time ? hm(m.estimated_time) : "time unknown", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", cost(m.filament_weight_total, m.filament_type), short(j.time_added) + (qwho[j.job_id] ? " · " + esc(qwho[j.job_id]) : ""),
                thumbUrl(j.filename, m) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, m)}')"></i>` : ""],
         panel: (thumbUrl(j.filename, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") + pkv([["Position", `${i + 1} of ${S.queue.length}`], ["Slicer time", m.estimated_time ? hm(m.estimated_time) : "unknown"],
           ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : "") : ""],
           ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
           ["Added", day(j.time_added) + (qwho[j.job_id] ? " by " + esc(qwho[j.job_id]) : "")]]),
-        acts: `${i ? `<button class="btn sm" data-jump="${esc(j.job_id)}">Print next</button>` : ""}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
+        acts: `${i ? `<button class="btn sm" data-jump="${esc(j.job_id)}">Print next</button>` : ""}${remOf(j.job_id) ? `<button class="btn sm ghost" data-unremind="${esc(j.job_id)}">Cancel reminder</button>` : `<button class="btn sm" data-remind="${esc(j.job_id)}" data-file="${esc(j.filename)}">Remind me</button>`}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
       : `<div class="empty">Nothing waiting. Add jobs from <a href="#files" onclick="go('files');return false">Files</a> or <a href="#designs" onclick="go('designs');return false">Designs</a>.</div>`;
   } catch (e) { toast(e.message, true); }
 }
 $("#qList").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.prev) return previewGcode(b.dataset.prev);
+  if (b.dataset.remind) return remindSheet(b.dataset.remind, b.dataset.file);
+  if (b.dataset.unremind) return api("/api/remind?job_id=" + enc(b.dataset.unremind), {method: "DELETE"}).then(() => { toast("Reminder cancelled"); loadQueue(); }).catch(err => toast(err.message, true));
   if (b.dataset.jump) {   // Moonraker's jump moves one job to the front by its id: a stale page gets an error, never a lost or repeated job
     try { await post(M("/server/job_queue/jump?job_id=" + enc(b.dataset.jump))); toast("Prints next"); } catch (err) { toast(err.message, true); }
     return loadQueue(); }
