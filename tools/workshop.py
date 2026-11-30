@@ -365,14 +365,18 @@ BED_NUDGE_H = 2      # hours a finished part may sit on the bed before Workshop 
 _bed_told = set()    # bed records (their time) already nudged about
 
 
-def london_hour(t):
-    """The hour at home: the Workshop box runs on UTC, an hour behind London in summer."""
+def london_time(t):
+    """The time at home: the Workshop box runs on UTC, an hour behind London in summer."""
+    import datetime
     try:
-        import datetime
         import zoneinfo
-        return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo("Europe/London")).hour
+        return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo("Europe/London"))
     except Exception:   # no time-zone data on the box: its own clock
-        return time.localtime(t).tm_hour
+        return datetime.datetime.fromtimestamp(t)
+
+
+def london_hour(t):
+    return london_time(t).hour
 
 
 def bed_nudge(b, now, told=_bed_told, hours=BED_NUDGE_H):
@@ -392,6 +396,57 @@ def warn_bed_waiting():
     if text:
         record("reminded: part still on the bed", who="Workshop")
         printer.push("Part still on the bed", text, "info", click=CFG.get("url"))
+
+
+MORNING = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "morning.txt")   # the date it last went out (a restart must not send it twice)
+
+
+def morning_lines(b, maint, heads, queue, low_g=200):   # 200 g: LOW_G, defined further down
+    """What needs a person this morning, one line each; empty when nothing does (then no push at all)."""
+    out = []
+    if b.get("state") == "part waiting":
+        name = re.sub(r"\.gcode$", "", b.get("file") or "A print")
+        out.append(f'{name} is still on the bed: take it off and tap "I took it off".')
+    due = [m["what"].split(":")[0] for m in maint if m.get("due")]
+    if due:
+        out.append("Maintenance due: " + "; ".join(due) + ".")
+    low = [f'{h} {v["spool"]} about {max(0, v["start_g"] - v["used_g"]):.0f} g' for h, v in sorted(heads.items())
+           if v["start_g"] - v["used_g"] < low_g]
+    if low:
+        out.append("Running low: " + "; ".join(low) + ".")
+    if queue:
+        out.append(f'{len(queue)} job{"s" if len(queue) > 1 else ""} waiting in the queue: {queue[0]["filename"]}' + (" and more." if len(queue) > 1 else "."))
+    return out
+
+
+def morning_summary(now=None):
+    """Once a day, the first watcher pass from 08:00 London time: one push listing what needs a person, or nothing."""
+    import printer
+    now = time.time() if now is None else now
+    home = london_time(now)
+    today = home.date().isoformat()
+    try:
+        last = open(MORNING, encoding="utf-8").read().strip()
+    except OSError:
+        last = ""
+    if home.hour < 8 or last == today:
+        return None
+    os.makedirs(os.path.dirname(MORNING), exist_ok=True)
+    with open(MORNING, "w", encoding="utf-8") as f:
+        f.write(today)
+    b = bed()
+    try:
+        queue = _get("/server/job_queue/status", timeout=10).get("queued_jobs") or []
+    except (OSError, ValueError, KeyError):
+        queue = []
+    lines = morning_lines(b, maintenance(), spools(), queue)
+    if not lines:
+        return None
+    if b.get("state") == "part waiting":
+        _bed_told.add(b.get("t") or 0)   # the summary said it: no separate bed reminder on top
+    record("morning summary: " + " ".join(lines), who="Workshop")
+    printer.push("Workshop this morning", "\n".join(lines), "info", click=CFG.get("url"))
+    return lines
 
 
 def scan_alerts():
@@ -462,6 +517,10 @@ def watch_alerts():
             if s["state"] in ("complete", "cancelled", "error", "standby") and _WATCH_PAUSED:
                 watch_paused(None, drop=True)   # no run is going: a pause left from a restart mid-pause can't gate the next one
             prev = s["state"]
+            try:   # printing or not: 08:00 is 08:00
+                morning_summary()
+            except Exception as e:
+                print("morning summary failed:", e, flush=True)
             if s["state"] not in ("printing", "paused"):
                 try:   # its own guard: a fault here must not skip the photos and alerts below
                     warn_bed_waiting()
