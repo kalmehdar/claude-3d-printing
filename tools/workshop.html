@@ -168,7 +168,8 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
-.slot .dry{margin-left:6px;color:var(--dim)}.slot .dry.damp{color:var(--warn)}
+.slot .tip{font:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
+.slot .dry{margin-left:6px;color:var(--dim)}.slot .hg.doubt{opacity:.45;text-decoration:line-through}.slot .dry.damp{color:var(--warn)}
 .ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
 .hdots{display:inline-flex;gap:3px;align-items:center}.hdots i{display:inline-block;width:10px;height:10px;border-radius:50%;border:1px solid rgba(255,255,255,.5)}
 .hneed{color:var(--warn)}
@@ -222,6 +223,8 @@ input[type=range]{accent-color:var(--accent)}
 .banner.bad{border-color:rgba(235,93,93,.4)}.banner.bad::before{background:var(--bad)}
 .banner.good::before{background:var(--ok)}
 .banner small{display:block;font-weight:400;color:var(--dim);margin-top:2px}
+.donecard{display:flex;gap:12px;align-items:flex-start;margin-top:10px;font-weight:400;font-size:13px;color:var(--dim);line-height:1.45}
+.donecard img{width:96px;aspect-ratio:4/3;object-fit:cover;border-radius:8px;flex:none;max-width:100%}.donecard b{color:var(--text,inherit)}
 .banner{flex-wrap:wrap}.banner>div{flex:1 1 240px;min-width:0}   /* buttons drop under the words when narrow */
 .alert{border-left:2px solid var(--warn);padding:8px 12px;background:transparent}
 .alert b{display:block;font-size:13px;font-weight:500}.alert span{font-size:12px;color:var(--dim)}
@@ -731,6 +734,7 @@ function closeSheet() { if (sheet.open) sheet.close(); }
 sheet.addEventListener("close", () => { if (onSheetClose) { onSheetClose(); onSheetClose = null; } });
 $("#sheetClose").onclick = closeSheet;
 sheet.addEventListener("click", e => { if (e.target === sheet) closeSheet(); });
+document.addEventListener("click", e => { const t = e.target.closest("button.tip[data-tip]"); if (t) openSheet(t.textContent, `<p>${esc(t.dataset.tip)}</p>`); });   // hints a phone cannot hover
 
 /* ---------- live status ---------- */
 const Q = ["fan", "fan_generic%20cavity_fan", "fan_generic%20exhaust_fan", "fan_generic%20circulation_fan", "adc_current_sensor%20I_AD", "temperature_sensor%20cavity", "print_stats", "display_status", "heater_bed", "extruder", "extruder1", "extruder2", "extruder3", "print_task_config", "led%20cavity_led", "webhooks", "filament_feed%20left", "filament_feed%20right", "gcode_move", "gcode_macro%20SET_PRINT_STATS_INFO", "virtual_sdcard", "pause_resume", "machine_state_manager", "defect_detection"];
@@ -862,12 +866,13 @@ function render() {
     const fs = feedState(i), loaded = fs ? fs.cls !== "empty" : (!tc.filament_exist || tc.filament_exist[i]);
     const canUnload = !active && (fs ? fs.cls === "in" : loaded && tc.filament_exist) && !(tc.filament_soft || [])[i];
     const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g)) : null;
-    const dry = sp ? dryness(sp, (tc.filament_type || [])[i]) : null;
-    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm ghost" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
+    const odd = sp && loaded ? spoolMismatch(sp.spool, (tc.filament_type || [])[i]) : "";
+    const dry = sp && !odd ? dryness(sp, (tc.filament_type || [])[i]) : null;
+    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm${odd ? "" : " ghost"}" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
-      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? `<span class="state ${fs.cls}">${esc(fs.word)}</span>` : ""}${dry ? `<span class="dry${dry.damp ? " damp" : ""}" title="${esc(dry.tip)}">${esc(dry.word)}</span>` : ""}</small></div>
+      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.raw] || FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.raw] || FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
-      <span class="hg${sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
+      <span class="hg${odd ? " doubt" : sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
       ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>`; }).join("");
   $("#temps").innerHTML = `Bed <b>${Math.round(s.heater_bed.temperature)}°</b>${s.heater_bed.target ? " / " + Math.round(s.heater_bed.target) + "°" : ""}`;
   const led = s["led cavity_led"]; const lit = led && led.color_data && led.color_data[0].some(v => v > 0);
@@ -961,6 +966,13 @@ async function loadBed() { try { S.bed = await api("/api/bed"); } catch (e) { /*
   try { S.maint = await api("/api/maintenance"); } catch (e) { S.maint = []; }
   if (tab === "printer") renderMaint(); }   // opened straight on #printer, the card was drawn before the list came and stayed hidden
 async function loadSpools() { try { S.spools = await api("/api/spools"); } catch (e) { /* the head cards just leave grams out */ } }
+// the material Workshop's spool record names when the printer reports a different one ("PETG"), else "": a spool swapped
+// on the printer's screen without New spool here leaves grams and open days counting the old spool (29 Nov: T0/T1)
+function spoolMismatch(name, type) {
+  const said = String(name || "").toUpperCase().match(/\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b/), t = String(type || "").toUpperCase().replace(/^NYLON/, "PA");
+  if (!said || !t || t === "NONE") return "";   // NONE: no type set on the printer, nothing to compare
+  return t.startsWith(said[1].replace("NYLON", "PA")) ? "" : said[1];
+}
 // how long a head's spool has been open since New spool or Dried, against its material's rule-of-thumb limit (server DRY_DAYS)
 function dryness(sp, mat) {
   const days = Math.floor((Date.now() / 1000 - Math.max(sp.since || 0, sp.dried || 0)) / 86400);
@@ -1069,22 +1081,25 @@ async function loadQueue() {
     $("#qState").textContent = `${q.queue_state === "ready" ? "Running" : q.queue_state === "paused" ? "On hold" : q.queue_state} · ${S.queue.length} job${S.queue.length === 1 ? "" : "s"}`;
     $("#qStart").hidden = q.queue_state === "ready" || !S.queue.length; $("#qPause").hidden = q.queue_state !== "ready";
     if (tab !== "queue") return;
-    await ensureMeta(S.queue.map(j => j.filename));
+    const [, qwho] = await Promise.all([ensureMeta(S.queue.map(j => j.filename)), api("/api/queue-who").catch(() => ({}))]);   // who added each job, when it was logged
     $("#qList").innerHTML = S.queue.length ? S.queue.map((j, i) => { const m = S.meta[j.filename] || {};
       return (i ? "" : ghead("queued", "Up next", S.queue.length)) + issue({icon: "queued", id: "Q-" + (i + 1), title: esc(j.filename.replace(/\.gcode$/i, "")), tip: j.filename,
-        meta: [m.estimated_time ? hm(m.estimated_time) : "time unknown", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", cost(m.filament_weight_total, m.filament_type), short(j.time_added),
+        meta: [S.plan && S.plan[i] && S.plan[i].file === j.filename ? `<span class="ptime">${clock(new Date(S.plan[i].start))} to ${clock(new Date(S.plan[i].end))}</span>` : "", m.estimated_time ? hm(m.estimated_time) : "time unknown", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", cost(m.filament_weight_total, m.filament_type), short(j.time_added) + (qwho[j.job_id] ? " · " + esc(qwho[j.job_id]) : ""),
                thumbUrl(j.filename, m) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, m)}')"></i>` : ""],
         panel: (thumbUrl(j.filename, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") + pkv([["Position", `${i + 1} of ${S.queue.length}`], ["Slicer time", m.estimated_time ? hm(m.estimated_time) : "unknown"],
           ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : "") : ""],
           ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
-          ["Added", day(j.time_added)]]),
-        acts: `<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
+          ["Added", day(j.time_added) + (qwho[j.job_id] ? " by " + esc(qwho[j.job_id]) : "")]]),
+        acts: `${i ? `<button class="btn sm" data-jump="${esc(j.job_id)}">Print next</button>` : ""}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
       : `<div class="empty">Nothing waiting. Add jobs from <a href="#files" onclick="go('files');return false">Files</a> or <a href="#designs" onclick="go('designs');return false">Designs</a>.</div>`;
   } catch (e) { toast(e.message, true); }
 }
 $("#qList").addEventListener("click", async e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.prev) return previewGcode(b.dataset.prev);
+  if (b.dataset.jump) {   // Moonraker's jump moves one job to the front by its id: a stale page gets an error, never a lost or repeated job
+    try { await post(M("/server/job_queue/jump?job_id=" + enc(b.dataset.jump))); toast("Prints next"); } catch (err) { toast(err.message, true); }
+    return loadQueue(); }
   if (b.dataset.rm) { try { await api(M("/server/job_queue/job?job_ids=" + enc(b.dataset.rm)), {method: "DELETE"}); toast("Removed from queue"); loadQueue(); } catch (err) { toast(err.message, true); } }
 });
 $("#qStart").onclick = () => bedCheck(null, true);
@@ -1664,6 +1679,9 @@ function welcome(force) {
 $("#pushHide").onclick = () => { try { localStorage.setItem("workshop-push-done", "1"); } catch (e) {} $("#pushCard").hidden = true; };
 const FEED = {load_finish: ["in", "In the head"], preload_finish: ["parked", "Parked at feeder"], unload_finish: ["empty", "Empty"],
   load_flushing: ["parked", "Loading..."], unload_fail: ["parked", "Unload failed"], load_fail: ["parked", "Load failed"]};
+const FEED_TIP = {load_flushing: "The printer is loading this head now and pushing out the old colour. Wait for it to say In the head.",
+  parked: "The filament sits at the feeder but not in the head, so a print that needs this head stops. Press Load (when nothing is printing), or load it from the printer's screen. If it says failed, cut the end clean at an angle and try again.",
+  empty: "No filament in this head. Put a spool on the back, feed the end in until the feeder grabs it, then press New spool here with its weight."};
 function feedState(i) {
   const s = S.status || {}, ch = (s["filament_feed left"] || {})["extruder" + i] || (s["filament_feed right"] || {})["extruder" + i];
   if (!ch) return null;
@@ -1696,12 +1714,30 @@ function renderBanner() {
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
+  const doneFile = ps.state === "complete" || takeOff ? (S.bed && S.bed.state === "part waiting" && S.bed.file) || ps.filename : "";
+  if (doneFile && (!S.done || S.done.file !== doneFile || Date.now() - S.done.t > 120000)) loadDone(doneFile);   // the photo lands minutes after the end
+  const dn = doneFile && S.done && S.done.file === doneFile ? S.done : null, rec = dn && dn.rec, chk = dn && dn.chk;
+  const doneHtml = rec || chk ? `<div class="donecard">${rec && rec.photo ? `<img src="/gallery-photo/${enc(rec.photo)}" alt="The finished part on the bed">` : ""}<div>${[
+      rec ? `Took ${hm(rec.printing_s)}${rec.who ? ", started by " + esc(rec.who) : ""}` : "",
+      rec && Object.keys(rec.grams || {}).length ? "Used " + Object.entries(rec.grams).map(([k, g]) => `${esc(k)}&nbsp;${Math.round(g)}&nbsp;g`).join(", ") : "",
+      chk ? `Claude's look: <b>${esc(chk.quality)}</b>${chk.flaws && chk.flaws.length ? " (" + esc(chk.flaws.join(", ").replace(/_/g, " ")) + ")" : ""}. ${esc(chk.reason || "")}` : ""].filter(Boolean).join("<br>")}</div></div>` : "";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
   if (!text && !sub) { b.hidden = true; return; }
-  b.hidden = false; b.className = "banner " + cls; b.innerHTML = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  b.hidden = false; b.className = "banner " + cls; const html = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  if (b._html !== html) { b.innerHTML = html; b._html = html; }   // unchanged: keep the nodes, so the finished photo does not reload every poll
   if (showMaint) $("#maintGo").onclick = () => { go("printer"); setTimeout(() => $("#maintCard").scrollIntoView({behavior: "smooth", block: "start"}), 100); };
   if (idle && S.plate) $("#plateSw").onclick = async () => { try { S.plate = (await post("/api/plate", {plate: other})).plate; toast(`The ${S.plate} plate is on`); render(); } catch (e) { toast(e.message, true); } };
   if (takeOff) $("#tookOff").onclick = async () => { try { S.bed = await post("/api/bed"); toast("Bed marked clear"); render(); } catch (e) { toast(e.message, true); } };
+}
+// the finished print for the Now banner: the gallery photo, real time and grams per head (History's record), Claude's final look
+async function loadDone(file) {
+  S.done = {file, t: Date.now(), rec: S.done && S.done.file === file ? S.done.rec : null, chk: S.done && S.done.file === file ? S.done.chk : null};
+  const [h, pc] = await Promise.all([api("/api/history?limit=3").catch(() => []), api("/api/photo-checks").catch(() => ({checks: []}))]);
+  if (!S.done || S.done.file !== file) return;
+  const last = (h || []).find(r => r.file === file);   // the newest run of this file: a cancelled reprint must not show the earlier good run
+  S.done.rec = last && last.result === "done" ? last : null;
+  S.done.chk = S.done.rec ? (pc.checks || []).find(c => c.final && c.quality && c.file === file && c.t >= (S.done.rec.start || 0)) || null : null;
+  renderBanner();
 }
 /* ---------- layer photos (saved by printer.py watch) ---------- */
 const FR = {job: "", list: [], follow: true};
@@ -1880,13 +1916,15 @@ async function loadCosts() {
 }
 async function loadPlan() {
   let p; try { p = await api("/api/plan"); } catch (e) { return; }
+  S.plan = p.jobs;   // the queue list may render after this arrives: it reads the times from here too
   const t = s => s ? new Date(s).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}) : "";
   const hh = n => String(n).padStart(2, "0") + ":00";
   const total = p.jobs.reduce((a, j) => a + (j.seconds || 0), 0), quiet = p.jobs.filter(j => j.quiet_start);
   $("#planNote").innerHTML = p.jobs.length ? `All ${p.jobs.length} done about <b>${t(p.jobs.at(-1).end)}</b> (${hm(total)} of printing${p.busy_until ? ", after the current print ends about " + t(p.busy_until) : ""}).`
       + (quiet.length ? ` <span style="color:var(--warn)">${quiet.map(j => esc(j.file)).join(", ")} would start in the quiet hours (${hh(p.quiet[0])} to ${hh(p.quiet[1])}): no new print starts then; a running one may finish.</span>` : "")
     : (p.busy_until ? `The printer is busy until about ${t(p.busy_until)}.` : "");
-  p.jobs.forEach((j, i) => { const row = document.querySelector(`#qList .issue[data-pid="Q-${i + 1}"] .meta`); if (row) row.insertAdjacentHTML("afterbegin", `<span>${t(j.start)} to ${t(j.end)}</span>`); });
+  p.jobs.forEach((j, i) => { const row = document.querySelector(`#qList .issue[data-pid="Q-${i + 1}"] .meta`); if (!row) return; const had = row.querySelector(".ptime");   // two loads in flight wrote it twice
+    if (had) had.textContent = `${t(j.start)} to ${t(j.end)}`; else row.insertAdjacentHTML("afterbegin", `<span class="ptime">${t(j.start)} to ${t(j.end)}</span>`); });
 }
 
 /* ---------- camera: live video (WebRTC from the printer) or stills; video can come up white in some browsers and panes ---------- */
