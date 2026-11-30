@@ -516,38 +516,47 @@ def reminders(data=None):
         return []
 
 
+_remind_lock = __import__("threading").Lock()   # the page and the watcher both change remind.json
+
+
 def due_reminders(rows, now, busy, queued_ids):
-    """(fire, keep): reminders whose time has come while the printer is free and whose job is still queued; ones for
-    jobs that left the queue are dropped; a busy printer keeps them waiting until it is free."""
-    fire, keep = [], []
-    for x in rows:
-        if x.get("job_id") not in queued_ids:
-            continue
-        (fire if x.get("at", 0) <= now and not busy else keep).append(x)
-    return fire, keep
+    """(fire, keep): at most one reminder (the earliest due) whose job is still queued, while the printer and its queue
+    are free; ones for jobs that left the queue are dropped; the rest wait."""
+    live = [x for x in rows if x.get("job_id") in queued_ids]
+    due = sorted((x for x in live if x.get("at", 0) <= now), key=lambda x: x.get("at", 0))
+    fire = due[:1] if due and not busy else []
+    return fire, [x for x in live if x not in fire]
 
 
 def fire_reminders(now=None):
     import printer
     now = time.time() if now is None else now
     rows = reminders()
-    if not rows:
+    if not rows or min(x.get("at", 0) for x in rows) > now:   # nothing due: no printer calls
         return []
     st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"].get("state")
-    queued = _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []
-    fire, keep = due_reminders(rows, now, st in ("printing", "paused"), {j.get("job_id") for j in queued})
-    for x in fire:
+    q = _get("/server/job_queue/status", timeout=5)
+    queued = q.get("queued_jobs") or []
+    busy = st in ("printing", "paused") or q.get("queue_state") in ("ready", "loading")   # a running queue picks its own next job
+    with _remind_lock:   # re-read: the page may have added or cancelled one meanwhile
+        fire, _ = due_reminders(reminders(), now, busy, {j.get("job_id") for j in queued})
+        if not fire:
+            reminders([x for x in reminders() if x.get("job_id") in {j.get("job_id") for j in queued}])
+            return []
+        x = fire[0]
         try:   # to the front, so Start queue starts this one; it never starts here
-            moonraker("POST", "/server/job_queue/jump?job_id=" + urllib.parse.quote(x["job_id"]), timeout=10).read()
-        except OSError as e:
+            with moonraker("POST", "/server/job_queue/jump?job_id=" + urllib.parse.quote(x["job_id"]), timeout=10) as r:
+                r.read()
+        except OSError as e:   # keep it and try again next pass: an alert for the wrong job is worse than a late one
             print("reminder jump failed:", e, flush=True)
-        name = re.sub(r"\.gcode$", "", x.get("file") or "A job")
-        record("reminded: ready to start", x.get("file") or "", who="Workshop")
-        printer.push(f"{name} is ready to start", f"Asked for by {x.get('who') or 'someone'}. Check the bed is empty, then press Start queue in Workshop.",
-                     "info", click=(CFG.get("url") or "").rstrip("/") + "/#queue" if CFG.get("url") else None)
-    if len(keep) != len(rows) or fire:
-        reminders(keep)
-    return fire
+            return []
+        reminders([y for y in reminders() if y.get("job_id") != x["job_id"] and y.get("job_id") in {j.get("job_id") for j in queued}])   # saved before the alert: a restart now means no alert, never two
+    file = next((j.get("filename") for j in queued if j.get("job_id") == x["job_id"]), "") or x.get("file") or ""
+    name = re.sub(r"\.gcode$", "", file or "A job")
+    record("reminded: ready to start", file, who="Workshop")
+    printer.push(f"{name} is ready to start", f"Asked for by {x.get('who') or 'someone'}. Check the bed is empty, then press Start queue in Workshop.",
+                 "info", click=(CFG.get("url") or "").rstrip("/") + "/#queue" if CFG.get("url") else None)
+    return [x]
 
 
 def morning_sent():
@@ -3253,7 +3262,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 plate(name, who=actor(self))
                 record(f"put the {name} plate on", "", who=actor(self))
             return self.send(200, plate())
-        if p == "/api/remind":   # GET the reminders; POST {job_id, file, at}; DELETE ?job_id= removes one
+        if urllib.parse.urlparse(p).path == "/api/remind":   # GET the reminders; POST {job_id, file, at}; DELETE ?job_id= removes one
             q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if self.command == "POST":
                 try:
@@ -3262,15 +3271,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     if not (time.time() - 60 < at < time.time() + 7 * 86400):
                         raise ValueError("pick a time in the next 7 days")
                     job = str(r["job_id"])[:40]
-                    rows = [x for x in reminders() if x.get("job_id") != job] + [{"job_id": job, "file": str(r.get("file") or "")[:200], "at": at, "who": actor(self)}]
-                    reminders(rows)
+                    with _remind_lock:
+                        rows = reminders([x for x in reminders() if x.get("job_id") != job] + [{"job_id": job, "file": str(r.get("file") or "")[:200], "at": at, "who": actor(self)}])
                 except (KeyError, ValueError, TypeError) as e:
                     return self.send(400, {"error": str(e)})
                 record(f"asked for a start reminder at {london_time(at).strftime('%H:%M')}", r.get("file") or "", who=actor(self))
                 return self.send(200, rows)
             if self.command == "DELETE":
                 job = (q.get("job_id") or [""])[0]
-                rows = reminders([x for x in reminders() if x.get("job_id") != job])
+                if not job:
+                    return self.send(400, {"error": "job_id is missing"})
+                with _remind_lock:
+                    rows = reminders([x for x in reminders() if x.get("job_id") != job])
                 record("cancelled a start reminder", job, who=actor(self))
                 return self.send(200, rows)
             return self.send(200, reminders())
