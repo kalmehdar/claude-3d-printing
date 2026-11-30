@@ -70,6 +70,7 @@ main{padding:0 28px 40px;max-width:1320px;width:100%;min-width:0}
 .fold>summary h2{margin:0}
 .fold>summary::after{content:"Show";font-size:12px;color:var(--dim)}
 .fold[open]>summary::after{content:"Hide"}
+.ffold{grid-column:1/-1;border-top:1px solid var(--line)!important}.ffold>.issue{border-top:1px solid var(--line)}.fold.ffold[open]>summary{margin-bottom:0}.ffold>summary{background:var(--panel2);padding-right:14px}.ffold>summary .ghead{flex:1;background:none}.ffold>.cards{margin-top:10px}
 .fold[open]>summary{margin-bottom:10px}
 .pip .stamp{position:absolute;left:6px;bottom:6px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.6);padding:1px 6px;border-radius:5px}
 .pip .camtools{position:absolute;right:6px;top:6px;display:flex;gap:4px}
@@ -739,12 +740,13 @@ document.addEventListener("click", e => { const t = e.target.closest("button.tip
 const Q = ["fan", "fan_generic%20cavity_fan", "fan_generic%20exhaust_fan", "fan_generic%20circulation_fan", "adc_current_sensor%20I_AD", "temperature_sensor%20cavity", "print_stats", "display_status", "heater_bed", "extruder", "extruder1", "extruder2", "extruder3", "print_task_config", "led%20cavity_led", "webhooks", "filament_feed%20left", "filament_feed%20right", "gcode_move", "gcode_macro%20SET_PRINT_STATS_INFO", "virtual_sdcard", "pause_resume", "machine_state_manager", "defect_detection"];
 // the file on the printer only while it runs: after it ends print_stats keeps the name, and Files said "printing now" for a finished job
 const nowFile = () => { const ps = S.status?.print_stats || {}; return ps.state === "printing" || ps.state === "paused" ? ps.filename : ""; };
+const headsKey = () => { const tc = S.status?.print_task_config || {}; return JSON.stringify([tc.filament_type, tc.filament_exist]); };
 async function poll() {
   try {
     const r = await api(M("/printer/objects/query?" + Q.join("&")));
-    const was = nowFile();
+    const was = nowFile(), wasHeads = headsKey();
     S.status = r.status; $("#conn").className = "dot on"; render(); sampleLive(r.status); live3d();
-    if (tab === "files" && S.files.length && was !== nowFile()) renderFiles();   // the "printing now" mark follows the printer
+    if (tab === "files" && S.files.length && (was !== nowFile() || wasHeads !== headsKey())) renderFiles();   // folding follows what is loaded   // the "printing now" mark follows the printer
     $("#updated").textContent = "Live · " + clock(new Date());
     const st = S.status?.print_stats?.state;
     if (S.lastSt && st !== S.lastSt) stateChanged(S.lastSt, st, S.status.print_stats.filename);
@@ -1149,12 +1151,17 @@ let filesErr = "";
 async function loadFiles() {
   try { S.files = (await api(M("/server/files/list?root=gcodes"))).sort((a, b) => b.modified - a.modified); filesErr = ""; }
   catch (e) { filesErr = e.message; if (!(S.files || []).length) S.files = []; renderFiles(); return; }   // a blank tab said nothing when the printer was offline
-  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles(); purgeTries = 0; purgeLater();
+  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles();
+  await ensureMeta(S.files.slice(60).map(f => f.path)); renderFiles();   // the rest too: rows pulled up when files fold away had none purgeTries = 0; purgeLater();
 }
 let filesAll = false; const FILES_FIRST = 30;
 function renderFiles() {
-  const q = $("#fSearch").value.toLowerCase();
-  const list = (S.files || []).filter(f => f.path.toLowerCase().includes(q));
+  const q = $("#fSearch").value.toLowerCase(), now = nowFile(), queued = new Set((S.queue || []).map(j => j.filename));
+  const all = (S.files || []).filter(f => f.path.toLowerCase().includes(q));
+  // files sliced for a filament no head holds (old PETG jobs once PLA went in) fold away at the bottom; a search shows everything
+  const other = q ? [] : all.filter(f => f.path !== now && !queued.has(f.path) && S.meta[f.path] && fileHeads(S.meta[f.path]).need.length);
+  const list = other.length ? all.filter(f => !other.includes(f)) : all;
+  const fold = inner => other.length ? `<details class="fold ffold"${filesFold ? " open" : ""}><summary>${ghead("", "Needs a different filament on a head", other.length)}</summary>${inner}</details>` : "";
   const shown = q || filesAll ? list : list.slice(0, FILES_FIRST);   // 90 files was one very long page; a search still looks at all of them
   const more = list.length > FILES_FIRST && !q ? `<button class="btn sm ghost" id="filesMore" style="margin:8px 0 0 12px">${filesAll ? "Show fewer" : `Show all (${list.length})`}</button>` : "";
   const none = filesErr && !list.length ? `<div class="empty">Can't reach the printer, so its files can't be listed. It may be off or restarting.<div class="actions" style="justify-content:center;margin-top:10px"><button class="btn sm" id="fRetry">Try again</button></div></div>`
@@ -1163,32 +1170,34 @@ function renderFiles() {
   box.className = asList ? "list listview" : "cards";
   document.querySelectorAll("[data-fview]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.fview === fView())));
   if (asList) {   // Linear-style rows by day; the file printing now and queued files are marked
-    const now = nowFile(), queued = new Set((S.queue || []).map(j => j.filename));
     let last = "";
-    box.innerHTML = shown.map((f, i) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
-      const head = d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; last = d;
+    const row = (f, i, grouped) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
+      const head = grouped && d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; if (grouped) last = d;
       const icon = f.path === now ? "progress" : queued.has(f.path) ? "waiting" : "file";   // every file had the dashed "waiting" circle
       const acts = `${fileActs(f.path)}`, fh = fileHeads(m);
       const state = f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "";
-      return head + issue({icon, id: "F-" + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
+      return head + issue({icon, id: (grouped ? "F-" : "N-") + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
         detail: [state ? esc(state) : "", fh.need.length ? `<span class="hneed">${esc(fh.need.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
         meta: [fh.dots, m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", purgeTag(m), c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
         acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") +
           pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
                ["Heads", esc(fh.words) + (fh.need.length ? `<br><span class="hneed">${esc(fh.need.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],
-               ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); }).join("") + more
-      || none;
+               ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); };
+    box.innerHTML = (shown.map((f, i) => row(f, i, true)).join("") + more + fold(other.map((f, i) => row(f, i, false)).join(""))) || none;
     return;
   }
-  box.innerHTML = list.length ? shown.map(f => { const m = S.meta[f.path] || {};
+  const card = f => { const m = S.meta[f.path] || {};
     return `<div class="fcard"><div class="img" style="background-image:url('${thumbUrl(f.path, m)}')"></div><div class="body">
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
       <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).need.length ? `<div class="s hneed">${esc(fileHeads(m).need.join("; "))}</div>` : ""}
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
       <div class="acts">${fileActs(f.path)}</div>
-    </div></div>`; }).join("") + more : none;
+    </div></div>`; };
+  box.innerHTML = all.length ? shown.map(card).join("") + more + fold(`<div class="cards">${other.map(card).join("")}</div>`) : none;
 }
+let filesFold = false;   // the folded group stays open across the re-renders a poll causes
+document.addEventListener("toggle", e => { if (e.target.classList?.contains("ffold")) filesFold = e.target.open; }, true);
 const fView = () => { try { return localStorage.getItem("workshop-fview") || "list"; } catch (e) { return "list"; } };
 document.querySelectorAll("[data-fview]").forEach(x => x.onclick = () => { try { localStorage.setItem("workshop-fview", x.dataset.fview); } catch (e) {} renderFiles(); });
 $("#fSearch").oninput = renderFiles; $("#fRefresh").onclick = () => { S.meta = {}; loadFiles(); };
