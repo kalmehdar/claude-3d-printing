@@ -306,6 +306,26 @@ ADVICE = [   # printer messages seen on the U1, and what the person should do ab
 ]
 
 
+def queue_who(jobs, lines):
+    """{job_id: who} for queued jobs: the person whose "queued" (or "sliced and queued") entry for that file is nearest the
+    job's time_added, within ten minutes. Adds that went straight to Moonraker (printer.py on a laptop) were never logged."""
+    adds = []
+    for line in lines:
+        try:
+            a = json.loads(line)
+        except ValueError:
+            continue
+        if a.get("what") in ("queued", "sliced and queued") and a.get("detail"):
+            adds.append((a["detail"].split(": ", 1)[0], a.get("t") or 0, a.get("who") or "someone"))
+    out = {}
+    for j in jobs:
+        near = [(abs(t - j.get("time_added", 0)), who) for f, t, who in adds if f == j.get("filename")]
+        near = [x for x in near if x[0] <= 600]
+        if near:
+            out[j["job_id"]] = min(near)[1]
+    return out
+
+
 def actor(handler):
     who = re.sub(r"[^\w .'-]", "", handler.headers.get("X-Workshop-User") or "")[:24].strip()
     return who or "someone"
@@ -3031,6 +3051,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         "print": re.sub(r"_\d{14}$", "", f["path"][:-4])} for f in vids[:40]])
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": str(e)})
+        if p == "/api/queue-who":   # who added each queued job, from the activity log
+            import printer
+            try:
+                jobs = _get("/server/job_queue/status", timeout=10).get("queued_jobs") or []
+                lines = open(printer.ACTIVITY, encoding="utf-8").read().splitlines()
+            except (OSError, ValueError, KeyError) as e:
+                return self.send(502, {"error": str(e)})
+            return self.send(200, queue_who(jobs, lines))
         if p in ("/api/health", "/api/costs", "/api/plan", "/api/spoolman"):   # read-only views built by tools/insights.py
             try:
                 return self.send(200, insight(p.rsplit("/", 1)[1]))
@@ -3242,7 +3270,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             req = {"preset": q.get("preset") or "lean", "colour": q.get("colour"), "queue": q.get("queue") == "1",
                    "upload": True, "allow_substitute": q.get("allow_substitute") == "1", "glue": q.get("glue") == "1",
                    "set": urllib.parse.parse_qs(urllib.parse.urlparse(p).query).get("set", [])}   # ?set=layer=0.08, filtered by SLICE_SETS
-            return self.send(*slice_upload(q.get("name", ""), data, req))
+            code, res = slice_upload(q.get("name", ""), data, req)
+            if code == 200:   # unlogged until 30 Nov, so the queue could not say who added an uploaded model
+                record("sliced" + (" and queued" if res.get("queued") else ""), f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            return self.send(code, res)
         if p == "/api/slice" and self.command == "POST":
             try:
                 req = json.loads(self.body() or b"{}")
