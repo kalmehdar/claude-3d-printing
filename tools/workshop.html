@@ -1993,7 +1993,7 @@ async function loadCosts() {
   $("#costCard").hidden = false;
   const table = (head, rows) => `<table class="ctable"><tr><th>${head}</th><th>Prints</th><th>Filament</th><th>Cost</th></tr>${rows.map(([k, v, who]) => `<tr><td>${esc(k)}${who ? `<br><small class="note">${esc(who)}</small>` : ""}</td><td>${v.prints}</td><td>${v.grams} g</td><td>£${v.cost.toFixed(2)}</td></tr>`).join("")}</table>`;
   $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v, Object.entries((c.month_people || {})[k] || {}).sort((a, b) => b[1].prints - a[1].prints).map(([w, x]) => `${w} ${x.prints}`).join(" · ")]))}</div><div>${table("Who started it", people)}</div></div>
-    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Someone" means the start was not logged with a name.</p>`;
+    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Not via Workshop" means it was started at the printer's screen or in Fluidd, so no name was logged.</p>`;
 }
 async function loadPlan() {
   let p; try { p = await api("/api/plan"); } catch (e) { return; }
@@ -2002,6 +2002,7 @@ async function loadPlan() {
   const hh = n => String(n).padStart(2, "0") + ":00";
   const total = p.jobs.reduce((a, j) => a + (j.seconds || 0), 0), quiet = p.jobs.filter(j => j.quiet_start);
   $("#planNote").innerHTML = p.jobs.length ? `All ${p.jobs.length} done about <b>${t(p.jobs.at(-1).end)}</b> (${hm(total)} of printing${p.busy_until ? ", after the current print ends about " + t(p.busy_until) : ""}).`
+      + (S.bed && S.bed.state === "part waiting" && !p.busy_until ? ` <span style="color:var(--warn)">These times count from now, but the part on the bed has to come off first.</span>` : "")
       + (quiet.length ? ` <span style="color:var(--warn)">${quiet.map(j => esc(j.file)).join(", ")} would start in the quiet hours (${hh(p.quiet[0])} to ${hh(p.quiet[1])}): no new print starts then; a running one may finish.</span>` : "")
     : (p.busy_until ? `The printer is busy until about ${t(p.busy_until)}.` : "");
   p.jobs.forEach((j, i) => { const row = document.querySelector(`#qList .issue[data-pid="Q-${i + 1}"] .meta`); if (!row) return; const had = row.querySelector(".ptime");   // two loads in flight wrote it twice
@@ -2159,9 +2160,9 @@ function sampleLive(s) {
   for (const [k, f] of LIVE_KEYS) { const v = f(s); if (v == null || isNaN(v)) continue; (LIVE[k] = LIVE[k] || []).push(+v); if (LIVE[k].length > LIVE_MAX) LIVE[k].shift(); }
   if (tab !== "printer") return;
   const rows = Object.entries(LIVE).filter(([, a]) => a.length > 1);
-  if (!rows.length) return;
+  if (!rows.length) return;   // each line spans the full width over what it has (the note says how many minutes): a fixed 10-min axis left a 20 px stub on a phone
   $("#liveBox").innerHTML = rows.map(([k, a]) => { const lo = Math.min(...a), hi = Math.max(...a), span = hi - lo || 1;
-    const pts = a.map((v, i) => `${(i / (LIVE_MAX - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
+    const pts = a.map((v, i) => `${(i / (a.length - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
     return `<div class="spark"><span>${k}</span><svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--accent,#5e6ad2)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/></svg><b>${a.at(-1).toFixed(k.includes("°") ? 0 : 1)}</b></div>`; }).join("")
     + (mins => `<p class="note" style="margin:6px 0 0">${mins ? `The last ${mins} min` : "Since you opened this page"}; the lines fill while it stays open.</p>`)(Math.round(Math.min(...rows.map(([, a]) => a.length)) * 2.5 / 60));
 }

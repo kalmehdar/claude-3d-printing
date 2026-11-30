@@ -66,8 +66,8 @@ def costs(jobs, prices, starters=None):
         g = grams(j["filament_used"], mat)
         c = g * prices.get(mat, 0) / 1000
         when = dt.datetime.fromtimestamp(j.get("start_time") or 0)
-        who = starters.get((j.get("filename"), int((j.get("start_time") or 0) // 60)), "someone")
-        who = who[:1].upper() + who[1:]   # "khalid" from printer.py and "Khalid" from the page are one person
+        who = starters.get((j.get("filename"), int((j.get("start_time") or 0) // 60)), "")
+        who = who[:1].upper() + who[1:] if who else "Not via Workshop"   # started at the printer's screen or in Fluidd   # "khalid" from printer.py and "Khalid" from the page are one person
         rows.append({"file": j.get("filename"), "when": when, "status": j.get("status"), "grams": round(g, 1), "cost": round(c, 2), "who": who})
         m = months.setdefault(when.strftime("%Y-%m"), {"prints": 0, "grams": 0.0, "cost": 0.0})
         p = people.setdefault(who, {"prints": 0, "grams": 0.0, "cost": 0.0})
@@ -98,7 +98,7 @@ if __name__ == "__main__":   # self-checks
     _t1, _t2 = D(2026, 11, 3).timestamp(), D(2026, 12, 2).timestamp()
     _c = costs([_j("a", _t1), _j("b", _t1), _j("c", _t2)], {"PLA": 20}, {("a", int(_t1 // 60)): "khalid", ("c", int(_t2 // 60)): "Mohamed"})
     assert {k: {w: v["prints"] for w, v in p.items()} for k, p in _c["month_people"].items()} == \
-        {"2026-11": {"Khalid": 1, "Someone": 1}, "2026-12": {"Mohamed": 1}}, _c["month_people"]
+        {"2026-11": {"Khalid": 1, "Not via Workshop": 1}, "2026-12": {"Mohamed": 1}}, _c["month_people"]
     assert in_quiet(D(2026, 11, 22, 3, 0)) and in_quiet(D(2026, 11, 22, 7, 59)) and not in_quiet(D(2026, 11, 22, 8, 0))
     assert not in_quiet(D(2026, 11, 22, 2, 59)) and in_quiet(D(2026, 11, 22, 23, 30), (23, 7))
     p = plan([{"filename": "a.gcode", "seconds": 3600}, {"filename": "b.gcode", "seconds": 1800}],
