@@ -834,7 +834,7 @@ function render() {
   let rNow = rm.length ? rm[0][1] : 0; for (const [at, m] of rm) { if (at > pos) break; rNow = m; }
   const rDone = rm.length ? rm[0][1] - rNow : 0;
   if (ps.state === "printing" && rDone >= 15 && ps.print_duration) left = rNow * ps.print_duration / rDone;
-  else if (ps.state === "printing" && ds.progress > 0.02) { const d = ps.print_duration > 60 ? ps.print_duration : ps.total_duration || 0;   // a drying run never extrudes, so print_duration stays 0
+  else if (ps.state === "printing" && ds.progress > 0.02) { const d = ps.print_duration || ps.total_duration || 0;   // a drying run never extrudes, so print_duration stays 0
     left = d * (1 - ds.progress) / ds.progress; }
   else if (active && est) {   // early on: the slicer's estimate, corrected by what past prints really took
     const k = ACC && ACC.n >= 2 ? ACC.time : 1, prep = ACC && ACC.n >= 2 && !(info.current_layer > 0) ? ACC.prep_min * 60 : 0;

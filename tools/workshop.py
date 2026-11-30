@@ -819,10 +819,12 @@ def is_drying(file, meta=None):
     """A filament drying run, not a print: a dry-... file name, or slicer metadata with a run time but no filament and
     no object (30 Nov: dry-petg-65c-6h heats the bed for 6 h with spools on it). Nothing is printed, so no photo,
     no Claude look, no doctor, no spool use; the spools still sit on the bed afterwards."""
+    meta = meta or {}
+    if meta.get("filament_total") or meta.get("filament_weight_total"):
+        return False   # it uses filament: a print, even one named dry-box-lid
     if re.match(r"(?i)dry(ing)?[-_ ]", os.path.basename(file or "")):
         return True
-    return bool(meta) and bool(meta.get("estimated_time")) and not meta.get("filament_total") \
-        and not meta.get("filament_weight_total") and not meta.get("object_height")
+    return bool(meta.get("estimated_time")) and not meta.get("object_height")
 
 
 _doctored = set()   # (file, run folder, message) the print doctor has already looked at after a printer pause

@@ -11,6 +11,7 @@ D = {"estimated_time": 21600, "slicer": "OrcaSlicer", "filament_total": None, "o
 assert workshop.is_drying("dry-petg-65c-6h.gcode") and workshop.is_drying("x/Drying_PLA.gcode")
 assert workshop.is_drying("heat-cycle.gcode", D)
 assert not workshop.is_drying("keychain.gcode", {"estimated_time": 600, "filament_total": 900, "object_height": 2})
+assert not workshop.is_drying("dry-box-lid.gcode", {"estimated_time": 3000, "filament_total": 5000, "object_height": 20})   # a print
 assert not workshop.is_drying("keychain.gcode", None) and not workshop.is_drying("dryer-clip.gcode")   # a part named dryer-...
 
 pushes, beds, calls = [], [], []
