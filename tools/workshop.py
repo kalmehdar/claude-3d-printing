@@ -3085,6 +3085,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 plate(name, who=actor(self))
                 record(f"put the {name} plate on", "", who=actor(self))
             return self.send(200, plate())
+        if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
+            try:
+                queue = _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []
+            except (OSError, ValueError, KeyError):
+                queue = []
+            try:
+                maint = maintenance()
+            except (OSError, ValueError, KeyError):
+                maint = []
+            return self.send(200, morning_lines(bed(), maint, spools(), queue))
         if p == "/api/maintenance":   # GET the list; POST {"task"} marks one done (who did it is logged)
             try:
                 task = str(json.loads(self.body() or b"{}").get("task", "")) if self.command == "POST" else None

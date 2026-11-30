@@ -151,6 +151,12 @@ def t_status(_):
     recent = [a for a in http("GET", "/api/alerts") if time.time() - a["t"] < 3600][:3]
     for a in recent:
         lines.append(f'Warning {time.strftime("%H:%M", time.localtime(a["t"]))}: {a["text"]}' + (f' - {a["advice"]}' if a["advice"] else ""))
+    try:   # what needs a person, the morning alert's list: said first, so Claude mentions it before anything else
+        needs = http("GET", "/api/needs")
+    except (RuntimeError, KeyError, ValueError, TypeError):
+        needs = []
+    if needs:
+        lines = ["Needs a person (mention these first):", *("- " + n for n in needs), ""] + lines
     return "\n".join(lines)
 
 

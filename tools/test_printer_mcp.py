@@ -43,6 +43,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self.reply(200, [])
         if p.startswith("/api/photo-checks"):
             return self.reply(200, {"enabled": True, "every": 25, "checks": []})
+        if p.startswith("/api/needs"):
+            return self.reply(200, ["Maintenance due: Wash the PEI plate."])
         if p.startswith("/api/spools"):
             return self.reply(200, {"low_g": 200, "heads": {}})
         if p.startswith("/api/bed"):
@@ -92,6 +94,7 @@ assert replies[1]["result"]["serverInfo"]["name"] == "printer"
 names = [t["name"] for t in replies[2]["result"]["tools"]]
 assert "printer_start" in names and all(t["inputSchema"]["type"] == "object" for t in replies[2]["result"]["tools"])
 status = replies[3]["result"]["content"][0]["text"]
+assert status.startswith("Needs a person (mention these first):\n- Maintenance due: Wash the PEI plate."), status
 assert "State: standby" in status and "T0: SUNLU PETG generic #1C1C1C, parked at the feeder" in status, status
 img = replies[4]["result"]["content"][0]
 assert img["type"] == "image" and img["mimeType"] == "image/jpeg"
