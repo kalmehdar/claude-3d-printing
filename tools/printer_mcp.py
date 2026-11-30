@@ -132,11 +132,11 @@ def t_status(_):
     except (RuntimeError, KeyError, ValueError, TypeError):
         pass
     try:   # grams left on each head's spool (Workshop counts what each print really used)
-        heads = http("GET", "/api/spools").get("heads", {})
-        left = [f'{h} {v["spool"]}: about {max(0, v["start_g"] - v["used_g"]):.0f} g left' for h, v in sorted(heads.items())]
+        import workshop
+        left = workshop.spool_notes(http("GET", "/api/spools").get("heads", {}), tc.get("filament_type") or [])
         if left:
             lines.append("Spools: " + "; ".join(left))
-    except (RuntimeError, KeyError, ValueError):
+    except (RuntimeError, KeyError, ValueError, TypeError):   # TypeError: a record with no start weight leaves the line out
         pass
     if ps.get("message"):
         lines.append("Message: " + ps["message"])

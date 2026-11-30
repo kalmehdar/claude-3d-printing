@@ -1529,6 +1529,35 @@ def dry_days(material):
     return next((d for k, d in DRY_DAYS.items() if m.startswith(k)), 14)
 
 
+def spool_mismatch(name, printer_type):
+    """The material Workshop's spool record names when the printer reports another ("PETG"), else "": a spool swapped on
+    the printer's screen without New spool leaves grams and open days counting the old one (29 Nov: T0/T1). Mirrors
+    spoolMismatch in workshop.html."""
+    said = re.search(r"\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b", str(name or "").upper())
+    t = re.sub(r"^NYLON", "PA", str(printer_type or "").upper())
+    if not said or not t or t == "NONE":   # NONE: no type set on the printer, nothing to compare
+        return ""
+    return "" if t.startswith(said.group(1).replace("NYLON", "PA")) else said.group(1)
+
+
+def spool_notes(heads, types, now=None):
+    """One line per recorded head for Claude: grams left, and what is wrong with the record or the spool."""
+    now = time.time() if now is None else now
+    out = []
+    for h, v in sorted(heads.items()):
+        i = int(h[1:]) if h[1:].isdigit() else -1
+        pt = types[i] if 0 <= i < len(types) else ""
+        line = f'{h} {v["spool"]}: about {max(0, v["start_g"] - v.get("used_g", 0)):.0f} g left'
+        odd = spool_mismatch(v["spool"], pt)
+        days = (now - max(v.get("since") or 0, v.get("dried") or 0)) / 86400
+        if odd:
+            line += f" (WRONG RECORD? it says {odd}, the printer reports {pt}: grams and open days are off until New spool, or Set if the printer is wrong)"
+        elif v.get("since") and days > dry_days(pt):
+            line += f" (open {days:.0f} days, limit {dry_days(pt)} for {pt or 'this material'}: may string, dry it first)"
+        out.append(line)
+    return out
+
+
 def damp_heads(meta, data=None, materials=None, now=None):
     """Heads this file uses whose spool has been open longer than its material's limit since New spool or Dried:
     ["T0 PETG open 9 days without drying (limit 7): expect stringing; dry it first"]. Heads with no spool recorded are not judged."""

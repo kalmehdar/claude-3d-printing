@@ -44,7 +44,7 @@ class Fake(http.server.BaseHTTPRequestHandler):
         if p.startswith("/api/photo-checks"):
             return self.reply(200, {"enabled": True, "every": 25, "checks": []})
         if p.startswith("/api/spools"):
-            return self.reply(200, {"low_g": 200, "heads": {}})
+            return self.reply(200, {"low_g": 200, "heads": {"T0": {"spool": "PLA black", "start_g": 1000, "used_g": 100, "since": 0}}})
         if p.startswith("/api/bed"):
             return self.reply(200, {"state": "printing"})
         if p.startswith("/api/filament-check"):   # every spool has enough: the start goes ahead
@@ -92,6 +92,7 @@ assert replies[1]["result"]["serverInfo"]["name"] == "printer"
 names = [t["name"] for t in replies[2]["result"]["tools"]]
 assert "printer_start" in names and all(t["inputSchema"]["type"] == "object" for t in replies[2]["result"]["tools"])
 status = replies[3]["result"]["content"][0]["text"]
+assert "T0 PLA black: about 900 g left (WRONG RECORD? it says PLA, the printer reports PETG" in status, status   # the status tool reaches spool_notes
 assert "State: standby" in status and "T0: SUNLU PETG generic #1C1C1C, parked at the feeder" in status, status
 img = replies[4]["result"]["content"][0]
 assert img["type"] == "image" and img["mimeType"] == "image/jpeg"
