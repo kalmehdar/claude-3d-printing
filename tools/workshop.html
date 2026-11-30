@@ -1014,7 +1014,7 @@ function renderBuy() {
   const heads = (S.spools || {}).heads || {}, low = (S.spools || {}).low_g || 200, box = $("#buyList");
   const rows = Object.entries(heads).filter(([, v]) => v.start_g - v.used_g < low).sort()
     .map(([h, v]) => ({h, name: v.spool, left: Math.max(0, Math.round(v.start_g - v.used_g))}));
-  const html = rows.length ? `<span><b>Worth ordering:</b> ${rows.map(r => `${esc(r.name)} (${r.h}, about ${r.left} g left) <a href="https://www.google.co.uk/search?tbm=shop&q=${enc(r.name + " 1kg")}" target="_blank" rel="noopener">find it</a>`).join("; ")}.</span><button class="btn sm ghost" id="buyCopy">Copy list</button>` : "";
+  const html = rows.length ? `<span><b>Worth ordering:</b> ${rows.map(r => `${esc(r.name)} (${r.h}, about ${r.left} g left) <a href="${esc(((S.spools || {}).links || {})[r.h] || "https://www.google.co.uk/search?tbm=shop&q=" + enc(r.name + " 1kg"))}" target="_blank" rel="noopener">${((S.spools || {}).links || {})[r.h] ? "reorder" : "find it"}</a>`).join("; ")}.</span><button class="btn sm ghost" id="buyCopy">Copy list</button>` : "";
   box.hidden = !rows.length; if (box._html !== html) { box.innerHTML = html; box._html = html; }
   if (rows.length) $("#buyCopy").onclick = async () => { try { await navigator.clipboard.writeText(rows.map(r => r.name).join("\n")); toast("Copied"); } catch (e) { toast("Couldn't copy: " + rows.map(r => r.name).join(", "), true); } };
 }
