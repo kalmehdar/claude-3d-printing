@@ -365,11 +365,21 @@ BED_NUDGE_H = 2      # hours a finished part may sit on the bed before Workshop 
 _bed_told = set()    # bed records (their time) already nudged about
 
 
+def london_hour(t):
+    """The hour at home: the Workshop box runs on UTC, an hour behind London in summer."""
+    try:
+        import datetime
+        import zoneinfo
+        return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo("Europe/London")).hour
+    except Exception:   # no time-zone data on the box: its own clock
+        return time.localtime(t).tm_hour
+
+
 def bed_nudge(b, now, told=_bed_told, hours=BED_NUDGE_H):
     """A reminder when a part has sat on the bed for hours (29 Nov: turbo-granny sat there from 23:02 into the morning and
     nobody could print). Once per part, and only between 08:00 and 22:00 so a late finish is not a push in the night."""
     t = b.get("t") or 0
-    if b.get("state") != "part waiting" or t in told or now - t < hours * 3600 or not 8 <= time.localtime(now).tm_hour < 22:
+    if b.get("state") != "part waiting" or t in told or now - t < hours * 3600 or not 8 <= london_hour(now) < 22:
         return None
     told.add(t)
     name = (b.get("file") or "A print").removesuffix(".gcode")
@@ -445,8 +455,6 @@ def watch_alerts():
         try:   # a photo per layer while printing, whoever started the job (the page's Layer photos card)
             s = printer.status()
             warn_idle_heat(s)
-            if s["state"] not in ("printing", "paused"):
-                warn_bed_waiting()
             if prev and s["state"] != prev:
                 alert_change(prev, s, was)
             if prev is None:
@@ -454,6 +462,11 @@ def watch_alerts():
             if s["state"] in ("complete", "cancelled", "error", "standby") and _WATCH_PAUSED:
                 watch_paused(None, drop=True)   # no run is going: a pause left from a restart mid-pause can't gate the next one
             prev = s["state"]
+            if s["state"] not in ("printing", "paused"):
+                try:   # its own guard: a fault here must not skip the photos and alerts below
+                    warn_bed_waiting()
+                except Exception as e:
+                    print("bed reminder failed:", e, flush=True)
             if s["state"] == "printing" and s.get("active_head") and head and s["active_head"] != head:
                 head_check = True
             head = s.get("active_head") if s["state"] == "printing" else None
