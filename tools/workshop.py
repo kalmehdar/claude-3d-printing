@@ -155,6 +155,45 @@ def slice_upload(name, data, req):
     return slice_parts(d, [(stem, path, "#" + str(colour).lstrip("#"))], req)
 
 
+def reslice_source(file, presets, uploads=None):
+    """(model path, design id, preset) for a G-code file made from a model sent from the page ("<name>-<preset>.gcode"
+    from uploads/<name>.stl or .3mf), else None: what lets an old PETG job be sliced again for what is loaded now."""
+    uploads = uploads or UPLOADS
+    stem = re.sub(r"\.gcode$", "", os.path.basename(file or ""), flags=re.I)
+    for preset in sorted(presets, key=len, reverse=True):   # "fine-text" before "fine"
+        if stem.endswith("-" + preset) and len(stem) > len(preset) + 1:
+            base = stem[:-len(preset) - 1]
+            found = [p for p in (os.path.join(uploads, base + e) for e in (".3mf", ".stl")) if os.path.isfile(p)]
+            if found:   # both kept: the one sent last made this file
+                return max(found, key=os.path.getmtime), base, preset
+    return None
+
+
+def reslice(req):
+    """Slice a file's model again with the filament loaded now; the new G-code replaces the old one of the same name."""
+    import orca
+    file = str(req.get("file") or "")
+    if "/" in file or "\\" in file:   # it goes back on the printer under its bare name: a file in a folder would land elsewhere
+        return 400, {"error": "only files at the top of the printer's storage can be sliced again"}
+    try:   # never swap the G-code of a job that is waiting or running for one made for other heads
+        st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"]
+        queued = {j.get("filename") for j in _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []}
+    except (OSError, ValueError, KeyError) as e:
+        return 502, {"error": f"can't check the printer first: {e}"}
+    if file in queued or (st.get("state") in ("printing", "paused") and st.get("filename") == file):
+        return 409, {"error": "That file is in the queue or printing; take it out of the queue first."}
+    src = reslice_source(file, getattr(orca, "PRESETS", {}))
+    if not src:
+        return 404, {"error": "This file's model is not on the Workshop computer, so it can't be sliced again here."}
+    path, base, preset = src
+    colour = req.get("colour") or "#888888"
+    if not re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(colour)):
+        return 400, {"error": "colour is a hex code like #1c1c1c"}
+    sub = {"preset": preset, "upload": True, "queue": False, "allow_substitute": req.get("allow_substitute") is True,
+           "glue": req.get("glue") is True, "set": []}
+    return slice_parts({"id": base, "name": base}, [(base, path, "#" + str(colour).lstrip("#"))], sub)
+
+
 def pale(colour):
     """White, cream, light grey: the colours a short prime stains."""
     import make_3mf
@@ -2950,7 +2989,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             conf = printer_conf()
             push = (f'{conf.get("ntfy_server", "https://ntfy.sh").rstrip("/")}/{conf["ntfy_topic"]}' if conf.get("ntfy_topic") else None)
             return self.send(200, {"printer": CFG["printer"], "profile": CFG["profile"], "slicer": slicer, "live_camera": live, "live_relay": CFG.get("live_relay"), "printer_screen": screen, "push": push, "boot": BOOT,
-                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register"))})
+                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register")),
+                                   "models": sorted({os.path.splitext(n)[0] for n in (os.listdir(UPLOADS) if os.path.isdir(UPLOADS) else []) if n.lower().endswith((".stl", ".3mf"))})})
         m = re.fullmatch(r"/gallery-photo/([\w-]+\.jpg)", p)
         if m:
             f = os.path.join(GALLERY, m.group(1))
@@ -3311,6 +3351,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
             code, res = slice_upload(q.get("name", ""), data, req)
             if code == 200:   # unlogged until 30 Nov, so the queue could not say who added an uploaded model
                 record("sliced" + (" and queued" if res.get("queued") else ""), f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            return self.send(code, res)
+        if p == "/api/reslice" and self.command == "POST":
+            try:
+                req = json.loads(self.body() or b"{}")
+                code, res = reslice(req) if isinstance(req, dict) else (400, {"error": "send a JSON object"})
+                if code == 200:
+                    record("sliced again for the loaded filament", f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                code, res = 500, {"error": str(e)}
             return self.send(code, res)
         if p == "/api/slice" and self.command == "POST":
             try:
