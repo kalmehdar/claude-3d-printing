@@ -399,6 +399,14 @@ def t_queue(a):
     raise RuntimeError("action is list, add, remove, hold or start")
 
 
+def t_maintenance(a):
+    rows = http("POST", "/api/maintenance", {"task": a["done"]}) if a.get("done") else http("GET", "/api/maintenance")
+    def line(m):
+        last = f', last by {m["who"]}' if m.get("who") else ""
+        return f'{m["task"]}: {m["what"]} ({m["since"]} of {m["every"]} {m["unit"]}{last}){" DUE" if m["due"] else ""}'
+    return (f'Marked {a["done"]} done.\n' if a.get("done") else "") + "\n".join(line(m) for m in rows)
+
+
 def t_plate(a):
     if a.get("plate"):
         http("POST", "/api/plate", {"plate": a["plate"]})
@@ -728,6 +736,9 @@ TOOLS = [
     ("printer_spools", "The spools in Spoolman, head by head: grams left, used, and which need reordering (under 200 g).", {}, t_spools),
     ("printer_costs", "Filament and cost per month and per person who started the prints, from the printer's own measure.", {}, t_costs),
     ("printer_plan", "The queue as a plan: when each job would start and finish after the current print, and any that would start in the quiet hours (03:00 to 08:00, when no new print starts).", {}, t_plan),
+    ("printer_maintenance", "The printer's maintenance jobs (wash the plate, grease the rods, ...) with how far each is into its "
+     "interval and which are DUE. done=<task> marks one done, only after the person says they did it.",
+     {"done": {"type": "string", "description": "task key from the list, e.g. plate"}}, t_maintenance),
     ("printer_plate", "Which build plate is on the printer (textured or smooth PEI), or record that the person swapped it. Slicing uses it.",
      {"plate": {"type": "string", "enum": ["textured", "smooth"], "description": "set only when the person says they changed the plate"}}, t_plate, []),
     ("printer_upload_model", "Slice an STL or 3MF from this computer on the Workshop computer and send it to the printer (optionally queue it). An STL goes on the head holding the given colour. A painted or multicolour 3MF saved for another printer (Bambu H2D, X2D, A1) keeps its colours, each on the loaded head nearest in colour, and its supports and prime tower; if a colour it uses is not loaded it is refused unless allow_substitute. Never starts a print.",
