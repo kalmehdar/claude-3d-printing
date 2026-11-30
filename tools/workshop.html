@@ -737,12 +737,14 @@ document.addEventListener("click", e => { const t = e.target.closest("button.tip
 
 /* ---------- live status ---------- */
 const Q = ["fan", "fan_generic%20cavity_fan", "fan_generic%20exhaust_fan", "fan_generic%20circulation_fan", "adc_current_sensor%20I_AD", "temperature_sensor%20cavity", "print_stats", "display_status", "heater_bed", "extruder", "extruder1", "extruder2", "extruder3", "print_task_config", "led%20cavity_led", "webhooks", "filament_feed%20left", "filament_feed%20right", "gcode_move", "gcode_macro%20SET_PRINT_STATS_INFO", "virtual_sdcard", "pause_resume", "machine_state_manager", "defect_detection"];
+// the file on the printer only while it runs: after it ends print_stats keeps the name, and Files said "printing now" for a finished job
+const nowFile = () => { const ps = S.status?.print_stats || {}; return ps.state === "printing" || ps.state === "paused" ? ps.filename : ""; };
 async function poll() {
   try {
     const r = await api(M("/printer/objects/query?" + Q.join("&")));
-    const was = S.status?.print_stats?.filename;
+    const was = nowFile();
     S.status = r.status; $("#conn").className = "dot on"; render(); sampleLive(r.status); live3d();
-    if (tab === "files" && S.files.length && was !== S.status?.print_stats?.filename) renderFiles();   // the "printing now" mark follows the printer
+    if (tab === "files" && S.files.length && was !== nowFile()) renderFiles();   // the "printing now" mark follows the printer
     $("#updated").textContent = "Live · " + clock(new Date());
     const st = S.status?.print_stats?.state;
     if (S.lastSt && st !== S.lastSt) stateChanged(S.lastSt, st, S.status.print_stats.filename);
@@ -1161,7 +1163,7 @@ function renderFiles() {
   box.className = asList ? "list listview" : "cards";
   document.querySelectorAll("[data-fview]").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.fview === fView())));
   if (asList) {   // Linear-style rows by day; the file printing now and queued files are marked
-    const now = S.status?.print_stats?.filename, queued = new Set((S.queue || []).map(j => j.filename));
+    const now = nowFile(), queued = new Set((S.queue || []).map(j => j.filename));
     let last = "";
     box.innerHTML = shown.map((f, i) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
       const head = d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; last = d;
@@ -1676,7 +1678,7 @@ function renderBanner() {
     else { cls = ""; text = S.queue.length ? `Ready. Next in the queue: ${S.queue[0].filename}` : "Ready for a print"; }
     const due = (S.maint || []).filter(m => m.due);   // maintenance only nags when the printer is idle
     if (due.length && ps.state !== "complete") { sub = (sub ? sub + " " : "") + `Maintenance due: ${due.length} job${due.length > 1 ? "s" : ""}.`; if (!cls) cls = "warn"; showMaint = true; }
-    if (S.plate) sub = (sub ? sub + " " : "") + (S.plate === "smooth" ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Textured plate on.");
+    if (S.plate) sub = (sub ? sub + " " : "") + (S.plate !== "smooth" ? "Textured plate on." : (() => { const tc = S.status.print_task_config || {}; return (tc.filament_type || []).some((t, i) => /PETG/i.test(t) && (!tc.filament_exist || tc.filament_exist[i])); })() ? "Smooth plate on: PETG needs a thin layer of glue stick first." : "Smooth plate on.");
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
