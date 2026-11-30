@@ -58,7 +58,7 @@ def costs(jobs, prices, starters=None):
     """Per print, per month and per person, from Moonraker history jobs. prices: {MATERIAL: £ per kg};
     starters: {(filename, start_time rounded to the minute): who} from the activity log (who pressed start)."""
     starters = starters or {}
-    rows, months, people = [], {}, {}
+    rows, months, people, month_people = [], {}, {}, {}
     for j in jobs:
         if not j.get("filament_used"):
             continue
@@ -71,11 +71,12 @@ def costs(jobs, prices, starters=None):
         rows.append({"file": j.get("filename"), "when": when, "status": j.get("status"), "grams": round(g, 1), "cost": round(c, 2), "who": who})
         m = months.setdefault(when.strftime("%Y-%m"), {"prints": 0, "grams": 0.0, "cost": 0.0})
         p = people.setdefault(who, {"prints": 0, "grams": 0.0, "cost": 0.0})
-        for d in (m, p):
+        mp = month_people.setdefault(when.strftime("%Y-%m"), {}).setdefault(who, {"prints": 0, "grams": 0.0, "cost": 0.0})
+        for d in (m, p, mp):
             d["prints"] += 1
             d["grams"] = round(d["grams"] + g, 1)
             d["cost"] = round(d["cost"] + c, 2)
-    return {"prints": rows, "months": months, "people": people}
+    return {"prints": rows, "months": months, "people": people, "month_people": month_people}
 
 
 def mesh(bed_mesh):
@@ -93,6 +94,11 @@ def mesh(bed_mesh):
 
 if __name__ == "__main__":   # self-checks
     D = dt.datetime
+    _j = lambda f, t: {"filename": f, "start_time": t, "filament_used": 1000, "metadata": {"filament_type": "PLA"}}
+    _t1, _t2 = D(2026, 11, 3).timestamp(), D(2026, 12, 2).timestamp()
+    _c = costs([_j("a", _t1), _j("b", _t1), _j("c", _t2)], {"PLA": 20}, {("a", int(_t1 // 60)): "khalid", ("c", int(_t2 // 60)): "Mohamed"})
+    assert {k: {w: v["prints"] for w, v in p.items()} for k, p in _c["month_people"].items()} == \
+        {"2026-11": {"Khalid": 1, "Someone": 1}, "2026-12": {"Mohamed": 1}}, _c["month_people"]
     assert in_quiet(D(2026, 11, 22, 3, 0)) and in_quiet(D(2026, 11, 22, 7, 59)) and not in_quiet(D(2026, 11, 22, 8, 0))
     assert not in_quiet(D(2026, 11, 22, 2, 59)) and in_quiet(D(2026, 11, 22, 23, 30), (23, 7))
     p = plan([{"filename": "a.gcode", "seconds": 3600}, {"filename": "b.gcode", "seconds": 1800}],
