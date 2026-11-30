@@ -934,6 +934,29 @@ def filament_prices(path):
     return out
 
 
+def filament_link(path, name):
+    """The register's Link (a product page to reorder from) for the spool named: the first row whose Spool words (brackets
+    left out) and Colour words all appear in the name. None when there is no register, no Link column or no match."""
+    try:
+        rows = [[c.strip() for c in l.strip().strip("|").split("|")] for l in open(path, encoding="utf-8") if l.lstrip().startswith("|")]
+    except (OSError, TypeError):
+        return None
+    if not rows or not name:
+        return None
+    head = [h.lower() for h in rows[0]]
+    if "link" not in head or "spool" not in head:
+        return None
+    li, si, ci = head.index("link"), head.index("spool"), head.index("colour") if "colour" in head else None
+    have = set(re.findall(r"\w+", name.lower()))
+    for r in rows[2:]:
+        if len(r) <= li or not r[li].startswith("https://"):
+            continue
+        want = re.findall(r"\w+", re.sub(r"\(.*?\)", "", r[si]).lower()) + (re.findall(r"\w+", r[ci].lower()) if ci is not None and len(r) > ci else [])
+        if want and all(w in have for w in want):
+            return r[li]
+    return None
+
+
 CAL_LOG = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "calibration.jsonl")
 CAL_PHOTOS = os.path.join(os.path.dirname(CAL_LOG), "calibration")
 CAL_TESTS = {   # test -> the slicer profile key its result belongs in (skills/print-calibration)
@@ -3477,7 +3500,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return self.send(201, data[head])
                 except (ValueError, TypeError, KeyError) as e:
                     return self.send(400, {"error": str(e)})
-            return self.send(200, {"low_g": LOW_G, "heads": spools(), "dry_days": DRY_DAYS})
+            heads = spools()
+            links = {h: filament_link(CFG.get("register"), v.get("spool")) for h, v in heads.items() if isinstance(v, dict)}
+            return self.send(200, {"low_g": LOW_G, "heads": heads, "dry_days": DRY_DAYS, "links": {h: u for h, u in links.items() if u}})
         if p == "/api/timelapses":   # the printer's own videos (Extended Firmware makes one per print), newest first
             try:
                 files = _get("/server/files/list?root=timelapse")
