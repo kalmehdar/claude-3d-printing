@@ -975,7 +975,7 @@ function scaleLeft(b, n) {   // grams of filament from the two boxes, or null wi
   const sc = +b.querySelector("#wScale").value, em = b.querySelector("#wEmpty").value;
   if (!sc) return null;
   if (em === "") { toast("Enter what the empty spool weighs (often printed on the label)", true); return undefined; }
-  if (+em >= sc) { toast("The scale reading must be more than the empty spool", true); return undefined; }
+  if (+em < 0 || +em >= sc) { toast("Check the numbers: the empty spool must weigh less than the scale reading", true); return undefined; }
   try { localStorage.setItem(emptyKey(n), String(+em)); } catch (e) {}
   return Math.round(sc - +em);
 }
@@ -998,6 +998,7 @@ async function newSpool(i) {
     <div class="actions"><button class="btn primary" id="nsSave">Start counting</button><button class="btn" id="nsCancel">Cancel</button></div>
     <p class="note">From now on the filament each print really uses comes off this spool, and you both get a push under 200 g.</p>`);
   b.querySelector("#nsCancel").onclick = closeSheet;
+  b.querySelector("#nsName").oninput = e => { const w = b.querySelector("#wEmpty"), v = emptyOf(e.target.value); if (v) w.value = v; };   // the empty weight follows the spool named
   b.querySelector("#nsSave").onclick = async () => {
     const nm = b.querySelector("#nsName").value, left = scaleLeft(b, nm); if (left === undefined) return;
     try { await post("/api/spools", {head: "T" + i, spool: nm, grams: left ?? +b.querySelector("#nsG").value});
