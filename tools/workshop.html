@@ -859,7 +859,7 @@ function render() {
     const canUnload = !active && (fs ? fs.cls === "in" : loaded && tc.filament_exist) && !(tc.filament_soft || [])[i];
     const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g)) : null;
     const dry = sp ? dryness(sp, (tc.filament_type || [])[i]) : null;
-    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm ghost" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
+    const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm ghost" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-weigh="${i}">Weigh</button><button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
       <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? `<span class="state ${fs.cls}">${esc(fs.word)}</span>` : ""}${dry ? `<span class="dry${dry.damp ? " damp" : ""}" title="${esc(dry.tip)}">${esc(dry.word)}</span>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
@@ -966,21 +966,46 @@ function dryness(sp, mat) {
   return {damp: days > limit, word: days > limit ? `damp? ${word}` : word,
           tip: `${mat || "This filament"}: about ${limit} days open before it strings (a rule of thumb). Press Dried after the dryer.`};
 }
+// grams left from the kitchen scale: the reading minus the empty spool, which is remembered per spool name on this device
+const emptyKey = n => "workshop-empty-" + String(n || "").toLowerCase();
+const emptyOf = n => { try { return localStorage.getItem(emptyKey(n)) || ""; } catch (e) { return ""; } };
+const scaleFields = n => `<div class="two"><div class="field"><label for="wScale">Scale reading, spool and all (g)</label><input id="wScale" type="number" inputmode="numeric" min="1" max="6000"></div>
+    <div class="field"><label for="wEmpty">Empty spool (g)</label><input id="wEmpty" type="number" inputmode="numeric" min="0" max="1500" value="${esc(emptyOf(n))}" placeholder="on the label, or weigh an empty one"></div></div>`;
+function scaleLeft(b, n) {   // grams of filament from the two boxes, or null with a toast saying what is missing
+  const sc = +b.querySelector("#wScale").value, em = b.querySelector("#wEmpty").value;
+  if (!sc) return null;
+  if (em === "") { toast("Enter what the empty spool weighs (often printed on the label)", true); return undefined; }
+  if (+em >= sc) { toast("The scale reading must be more than the empty spool", true); return undefined; }
+  try { localStorage.setItem(emptyKey(n), String(+em)); } catch (e) {}
+  return Math.round(sc - +em);
+}
+function weighSpool(i) {
+  const sp = ((S.spools || {}).heads || {})["T" + i]; if (!sp) return;
+  const b = openSheet(`Weigh the spool on T${i}`, `<p class="note">${esc(sp.spool)}: Workshop thinks about ${Math.max(0, Math.round(sp.start_g - sp.used_g))} g are left. Put the spool on the kitchen scale to set it right.</p>
+    ${scaleFields(sp.spool)}<div class="actions"><button class="btn primary" id="wSave">Save</button><button class="btn" id="wCancel">Cancel</button></div>`);
+  b.querySelector("#wCancel").onclick = closeSheet;
+  b.querySelector("#wSave").onclick = async () => { const left = scaleLeft(b, sp.spool);
+    if (left === null) return toast("Enter the scale reading", true); if (left === undefined) return;
+    try { await post("/api/spools", {head: "T" + i, left}); toast(`T${i}: ${left} g left`); closeSheet(); await loadSpools(); render(); } catch (e) { toast(e.message, true); } };
+}
 async function newSpool(i) {
   const tc = (S.status || {}).print_task_config || {};
   const name = [(tc.filament_vendor || [])[i], (tc.filament_type || [])[i]].filter(v => v && v !== "NONE").join(" ");
   const b = openSheet(`New spool on T${i}`, `
     <div class="field"><label for="nsName">Spool</label><input id="nsName" value="${esc(name)}"></div>
-    <div class="field"><label for="nsG">Grams on it</label><input id="nsG" type="number" min="10" max="5000" value="1000"></div>
+    <div class="field"><label for="nsG">Grams on it (a sealed spool says on the label)</label><input id="nsG" type="number" min="10" max="5000" value="1000"></div>
+    <details class="fold"><summary><h4 style="margin:0">Part used? Weigh it instead</h4></summary>${scaleFields(name)}</details>
     <div class="actions"><button class="btn primary" id="nsSave">Start counting</button><button class="btn" id="nsCancel">Cancel</button></div>
     <p class="note">From now on the filament each print really uses comes off this spool, and you both get a push under 200 g.</p>`);
   b.querySelector("#nsCancel").onclick = closeSheet;
   b.querySelector("#nsSave").onclick = async () => {
-    try { await post("/api/spools", {head: "T" + i, spool: b.querySelector("#nsName").value, grams: +b.querySelector("#nsG").value});
+    const nm = b.querySelector("#nsName").value, left = scaleLeft(b, nm); if (left === undefined) return;
+    try { await post("/api/spools", {head: "T" + i, spool: nm, grams: left ?? +b.querySelector("#nsG").value});
       toast("Counting the new spool"); closeSheet(); await loadSpools(); render(); } catch (e) { toast(e.message, true); } };
 }
 $("#slots").addEventListener("click", e => {
   const ns = e.target.closest("[data-newspool]"); if (ns) return newSpool(+ns.dataset.newspool);
+  const wg = e.target.closest("[data-weigh]"); if (wg) return weighSpool(+wg.dataset.weigh);
   const dr = e.target.closest("[data-dried]");
   if (dr) return post("/api/spools", {head: "T" + dr.dataset.dried, dried: true})
     .then(async () => { toast(`T${dr.dataset.dried} marked dried today`); await loadSpools(); render(); }).catch(err => toast(err.message, true));

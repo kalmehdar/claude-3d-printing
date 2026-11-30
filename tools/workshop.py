@@ -1506,6 +1506,19 @@ LOW_G = 200   # warn when a spool drops under this (Almehdar register: flag a re
 SPOOL_LOCK = _threading.Lock()   # spools.json is changed by page presses and by the watcher at a print's end
 
 
+def spool_weighed(head, left):
+    """A head's spool after weighing it: left grams now, its name, start date, dried date and use so far kept."""
+    if not 0 <= left <= 5000:
+        raise ValueError("left is 0 to 5000 grams")
+    with SPOOL_LOCK:
+        data = spools()
+        if head not in data:
+            raise ValueError(f"{head} has no spool recorded yet: use New spool first")
+        data[head]["start_g"] = data[head]["used_g"] + left
+        spools(data)
+    return data[head]
+
+
 def spools(data=None):
     """{"T0": {"spool", "start_g", "used_g", "since"}, ...}: the spool on each head and what it has used; data saves."""
     if data is not None:
@@ -3007,6 +3020,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                             spools(data)
                         record(f"dried the spool on {head}: {data[head]['spool']}", "", who=actor(self))
                         return self.send(200, data[head])
+                    if r.get("left") is not None:   # weighed on a scale: what is left now, the spool and its history kept
+                        sp = spool_weighed(head, float(r["left"]))
+                        record(f"weighed the spool on {head}: {sp['spool']}, {float(r['left']):.0f} g left", "", who=actor(self))
+                        return self.send(200, sp)
                     grams = float(r.get("grams") or 1000)
                     if not 10 <= grams <= 5000:
                         raise ValueError("grams is 10 to 5000")
