@@ -707,6 +707,8 @@ def heads_not_loaded(filename):
     import re
     text = call("/server/files/gcodes/" + urllib.parse.quote(filename), raw=True, timeout=120).decode(errors="replace")
     heads = sorted({int(t) for t in re.findall(r"^T([0-3])\s*$", text, re.M)}) or [0]
+    if not re.search(r"^\s*G[0-3](\s|$)", text, re.M):   # no move at all (a drying run): nothing extrudes, the spools may be off the heads
+        heads = []
     problems = [f"T{i} not loaded into the head ({channel_state(i)})" for i in heads if channel_state(i) not in (None, "load_finish")]
     bed = re.search(r"^M1[49]0 S(\d+)", text, re.M)   # the first bed command, wait or not (the start G-code's)
     if bed and bed.group(1) == "0":   # a plate type the filament has no temperature for: it would print on a cold bed

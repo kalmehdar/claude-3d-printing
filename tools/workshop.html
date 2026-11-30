@@ -498,6 +498,10 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
             <div id="fanRow"></div>
             <p class="foot">Load and unload are on each head in Now.</p></div>
           <div class="card" id="maintCard"><div class="chead"><h2>Maintenance</h2><span class="foot">Snapmaker&#39;s U1 schedule</span></div><div class="list" id="maintList"></div></div>
+          <div class="card" id="dryCard"><h2>Dry filament</h2>
+            <div class="ctrls"><select id="dryMat" aria-label="Filament"><option value="PLA">PLA, bed 55 °C</option><option value="PETG">PETG, bed 65 °C</option></select>
+              <select id="dryHours" aria-label="How long"></select><button class="btn" id="dryGo">Queue drying run</button></div>
+            <p class="note" style="margin:10px 0 0">Heats the bed with the spools standing on it, then turns it off. It never moves the head or the bed. It goes in the queue: starting it still asks for the bed check, and nothing starts by itself.</p></div>
           <div class="card" id="calCard"><h2>Calibrate</h2><div class="ctrls" id="calBtns"></div>
             <p class="note" style="margin:10px 0 0">Each one homes first if needed, moves the head and bed, and writes its result in the console below. The plate must be clear. Only needed when prints come out wrong or after moving the printer.</p></div>
           <details class="card fold" id="conCard"><summary><h2>Console <span class="note" style="font-weight:400">· the printer's messages, for experts</span></h2></summary><pre id="conLog" class="console" aria-live="polite">Loading...</pre>
@@ -1067,11 +1071,12 @@ function confirmSheet(title, text, label, fn) {
   b.querySelector("#cYes").onclick = async () => { try { await fn(); closeSheet(); poll(); } catch (e) { toast(e.message, true); } };
 }
 function bedCheck(filename, viaQueue) {
+  const dryRun = /^dry(ing)?[-_ ]/i.test(String((viaQueue ? (S.queue[0] || {}).filename : filename) || "").split("/").pop());   // spools stand on the plate on purpose
   const b = openSheet(viaQueue ? "Start the queue" : "Print " + filename,
     `<img src="/cam.jpg?t=${Date.now()}" alt="The bed right now" style="width:100%;border-radius:12px;max-height:46vh;object-fit:cover">
-     <label class="check"><input type="checkbox" id="bedOk"> The bed is empty and the plate is on</label>
+     <label class="check"><input type="checkbox" id="bedOk"> ${dryRun ? "Only the spools are on the bed, no printed part, and the plate is on" : "The bed is empty and the plate is on"}</label>
      <div class="actions"><button class="btn primary" id="goPrint" disabled>${viaQueue ? "Start queue" : "Start print"}</button><button class="btn" id="noPrint">Not yet</button></div>
-     <p class="note">Starting on top of a finished part can crash the nozzle into it.</p><p class="pnote warnnote" id="filShort" hidden></p>`);
+     <p class="note">${dryRun ? "A drying run only heats the bed: it never moves the head or the bed." : "Starting on top of a finished part can crash the nozzle into it."}</p><p class="pnote warnnote" id="filShort" hidden></p>`);
   const ok = b.querySelector("#bedOk"), btn = b.querySelector("#goPrint"), file = viaQueue ? (S.queue[0] || {}).filename : filename;
   if (file) api("/api/filament-check?file=" + enc(file)).then(r => {   // warn, never block: the counts and the dryness limits are estimates
     const say = [r.short && r.short.length ? "A spool may run out mid-print: " + r.short.join("; ") + ". Load a fuller spool, or start anyway if you know it has more." : "",
@@ -1087,6 +1092,17 @@ function bedCheck(filename, viaQueue) {
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   };
 }
+
+// a drying run (Khalid, 30 Nov): Workshop puts dry-<material>-<temp>c-<hours>h on the printer, then queues it like any file
+const DRY_DEFAULT = {PLA: 4, PETG: 6};
+function dryHours() { const h = $("#dryHours"), m = $("#dryMat").value;
+  h.innerHTML = Array.from({length: 12}, (_, i) => `<option value="${i + 1}"${i + 1 === DRY_DEFAULT[m] ? " selected" : ""}>${i + 1} hour${i ? "s" : ""}</option>`).join(""); }
+$("#dryMat").onchange = dryHours; dryHours();
+$("#dryGo").onclick = async () => {
+  const btn = $("#dryGo"); btn.disabled = true;
+  try { const r = await post("/api/dry", {material: $("#dryMat").value, hours: +$("#dryHours").value}); await addToQueue(r.file); }
+  catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
+};
 
 /* ---------- queue ---------- */
 /* ---------- print requests ---------- */
