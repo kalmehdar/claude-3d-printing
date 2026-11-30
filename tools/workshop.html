@@ -1065,8 +1065,7 @@ async function loadQueue() {
     $("#qState").textContent = `${q.queue_state === "ready" ? "Running" : q.queue_state === "paused" ? "On hold" : q.queue_state} · ${S.queue.length} job${S.queue.length === 1 ? "" : "s"}`;
     $("#qStart").hidden = q.queue_state === "ready" || !S.queue.length; $("#qPause").hidden = q.queue_state !== "ready";
     if (tab !== "queue") return;
-    await ensureMeta(S.queue.map(j => j.filename));
-    let qwho = {}; try { qwho = await api("/api/queue-who"); } catch (e) {}   // who added each job, when it was logged
+    const [, qwho] = await Promise.all([ensureMeta(S.queue.map(j => j.filename)), api("/api/queue-who").catch(() => ({}))]);   // who added each job, when it was logged
     $("#qList").innerHTML = S.queue.length ? S.queue.map((j, i) => { const m = S.meta[j.filename] || {};
       return (i ? "" : ghead("queued", "Up next", S.queue.length)) + issue({icon: "queued", id: "Q-" + (i + 1), title: esc(j.filename.replace(/\.gcode$/i, "")), tip: j.filename,
         meta: [S.plan && S.plan[i] && S.plan[i].file === j.filename ? `<span class="ptime">${clock(new Date(S.plan[i].start))} to ${clock(new Date(S.plan[i].end))}</span>` : "", m.estimated_time ? hm(m.estimated_time) : "time unknown", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", cost(m.filament_weight_total, m.filament_type), short(j.time_added) + (qwho[j.job_id] ? " · " + esc(qwho[j.job_id]) : ""),

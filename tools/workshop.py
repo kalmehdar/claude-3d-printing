@@ -316,7 +316,8 @@ def queue_who(jobs, lines):
         except ValueError:
             continue
         if a.get("what") in ("queued", "sliced and queued") and a.get("detail"):
-            adds.append((a["detail"].split(": ", 1)[0], a.get("t") or 0, a.get("who") or "someone"))
+            for f in a["detail"].split(": ", 1)[0].split(","):   # the page may queue several files in one request
+                adds.append((f.strip(), a.get("t") or 0, a.get("who") or "someone"))
     out = {}
     for j in jobs:
         near = [(abs(t - j.get("time_added", 0)), who) for f, t, who in adds if f == j.get("filename")]
@@ -3054,10 +3055,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/api/queue-who":   # who added each queued job, from the activity log
             import printer
             try:
-                jobs = _get("/server/job_queue/status", timeout=10).get("queued_jobs") or []
-                lines = open(printer.ACTIVITY, encoding="utf-8").read().splitlines()
+                jobs = _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": str(e)})
+            if not jobs:
+                return self.send(200, {})
+            try:   # the log only grows: read its last 1 MB (thousands of entries; a queued job waits hours, not months)
+                with open(printer.ACTIVITY, "rb") as f:
+                    f.seek(max(0, os.path.getsize(printer.ACTIVITY) - 1_000_000))
+                    lines = f.read().decode("utf-8", "replace").splitlines()
+            except OSError:   # no log yet (a fresh install): nobody to name
+                lines = []
+            lines = [x for x in lines if '"queued"' in x or '"sliced and queued"' in x]
             return self.send(200, queue_who(jobs, lines))
         if p in ("/api/health", "/api/costs", "/api/plan", "/api/spoolman"):   # read-only views built by tools/insights.py
             try:
