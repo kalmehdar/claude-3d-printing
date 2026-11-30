@@ -70,7 +70,7 @@ main{padding:0 28px 40px;max-width:1320px;width:100%;min-width:0}
 .fold>summary h2{margin:0}
 .fold>summary::after{content:"Show";font-size:12px;color:var(--dim)}
 .fold[open]>summary::after{content:"Hide"}
-.ffold{grid-column:1/-1;border-top:1px solid var(--line)}.ffold>summary{background:var(--panel2);padding-right:14px}.ffold>summary .ghead{flex:1;background:none}.ffold>.cards{margin-top:10px}
+.ffold{grid-column:1/-1;border-top:1px solid var(--line)!important}.ffold>.issue{border-top:1px solid var(--line)}.fold.ffold[open]>summary{margin-bottom:0}.ffold>summary{background:var(--panel2);padding-right:14px}.ffold>summary .ghead{flex:1;background:none}.ffold>.cards{margin-top:10px}
 .fold[open]>summary{margin-bottom:10px}
 .pip .stamp{position:absolute;left:6px;bottom:6px;font-size:10.5px;color:#fff;background:rgba(0,0,0,.6);padding:1px 6px;border-radius:5px}
 .pip .camtools{position:absolute;right:6px;top:6px;display:flex;gap:4px}
@@ -736,12 +736,13 @@ sheet.addEventListener("click", e => { if (e.target === sheet) closeSheet(); });
 const Q = ["fan", "fan_generic%20cavity_fan", "fan_generic%20exhaust_fan", "fan_generic%20circulation_fan", "adc_current_sensor%20I_AD", "temperature_sensor%20cavity", "print_stats", "display_status", "heater_bed", "extruder", "extruder1", "extruder2", "extruder3", "print_task_config", "led%20cavity_led", "webhooks", "filament_feed%20left", "filament_feed%20right", "gcode_move", "gcode_macro%20SET_PRINT_STATS_INFO", "virtual_sdcard", "pause_resume", "machine_state_manager", "defect_detection"];
 // the file on the printer only while it runs: after it ends print_stats keeps the name, and Files said "printing now" for a finished job
 const nowFile = () => { const ps = S.status?.print_stats || {}; return ps.state === "printing" || ps.state === "paused" ? ps.filename : ""; };
+const headsKey = () => { const tc = S.status?.print_task_config || {}; return JSON.stringify([tc.filament_type, tc.filament_exist]); };
 async function poll() {
   try {
     const r = await api(M("/printer/objects/query?" + Q.join("&")));
-    const was = nowFile();
+    const was = nowFile(), wasHeads = headsKey();
     S.status = r.status; $("#conn").className = "dot on"; render(); sampleLive(r.status); live3d();
-    if (tab === "files" && S.files.length && was !== nowFile()) renderFiles();   // the "printing now" mark follows the printer
+    if (tab === "files" && S.files.length && (was !== nowFile() || wasHeads !== headsKey())) renderFiles();   // folding follows what is loaded   // the "printing now" mark follows the printer
     $("#updated").textContent = "Live · " + clock(new Date());
     const st = S.status?.print_stats?.state;
     if (S.lastSt && st !== S.lastSt) stateChanged(S.lastSt, st, S.status.print_stats.filename);
@@ -1135,7 +1136,8 @@ let filesErr = "";
 async function loadFiles() {
   try { S.files = (await api(M("/server/files/list?root=gcodes"))).sort((a, b) => b.modified - a.modified); filesErr = ""; }
   catch (e) { filesErr = e.message; if (!(S.files || []).length) S.files = []; renderFiles(); return; }   // a blank tab said nothing when the printer was offline
-  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles(); purgeTries = 0; purgeLater();
+  renderFiles(); await ensureMeta(S.files.slice(0, 60).map(f => f.path)); renderFiles();
+  await ensureMeta(S.files.slice(60).map(f => f.path)); renderFiles();   // the rest too: rows pulled up when files fold away had none purgeTries = 0; purgeLater();
 }
 let filesAll = false; const FILES_FIRST = 30;
 function renderFiles() {
@@ -1144,7 +1146,7 @@ function renderFiles() {
   // files sliced for a filament no head holds (old PETG jobs once PLA went in) fold away at the bottom; a search shows everything
   const other = q ? [] : all.filter(f => f.path !== now && !queued.has(f.path) && S.meta[f.path] && fileHeads(S.meta[f.path]).need.length);
   const list = other.length ? all.filter(f => !other.includes(f)) : all;
-  const fold = inner => other.length ? `<details class="fold ffold"${filesFold ? " open" : ""}><summary>${ghead("", "Needs a filament that isn't loaded", other.length)}</summary>${inner}</details>` : "";
+  const fold = inner => other.length ? `<details class="fold ffold"${filesFold ? " open" : ""}><summary>${ghead("", "Needs a different filament on a head", other.length)}</summary>${inner}</details>` : "";
   const shown = q || filesAll ? list : list.slice(0, FILES_FIRST);   // 90 files was one very long page; a search still looks at all of them
   const more = list.length > FILES_FIRST && !q ? `<button class="btn sm ghost" id="filesMore" style="margin:8px 0 0 12px">${filesAll ? "Show fewer" : `Show all (${list.length})`}</button>` : "";
   const none = filesErr && !list.length ? `<div class="empty">Can't reach the printer, so its files can't be listed. It may be off or restarting.<div class="actions" style="justify-content:center;margin-top:10px"><button class="btn sm" id="fRetry">Try again</button></div></div>`
