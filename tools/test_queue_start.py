@@ -26,7 +26,7 @@ h = H.__new__(H)
 h.command, h.path, h.headers = "POST", "/moonraker/server/job_queue/start", {"X-Workshop-User": "test"}
 sent = []
 h.send = lambda code, body=None, *a: sent.append((code, body))
-h.guard = lambda path: None
+h.guard = lambda path: setattr(h, "_checked", "seam test.gcode")   # the real guard notes the first job it checked
 h.allowed = lambda: True
 h.body = lambda: b""
 h.proxy = lambda *a, **k: calls.append(("PROXY", a[0]))
@@ -57,4 +57,24 @@ sent.clear()
 h.route()
 assert sent[0][0] == 200 and "still in the queue" in sent[0][1]["warning"], sent
 w.moonraker = ok
+
+# the first job changed between the guard's look and the start's look: nothing starts (#106 review)
+calls.clear()
+sent.clear()
+h.guard = lambda path: setattr(h, "_checked", "drying run.gcode")
+h.route()
+assert sent[0][0] == 409 and not any(p.startswith("/printer/print/start") for _, p in calls), (sent, calls)
+
+# the real guard: ?expect= names the job the person checked the bed for; another first job is refused
+import printer  # noqa: E402
+printer.heads_not_loaded = lambda f: []
+w.bed = lambda *a, **k: {"state": "clear"}
+G = H.guard
+w.CFG.update(moonraker="http://test", camera="http://test/cam")
+h2 = H.__new__(H)
+h2.command, h2.headers, h2.body = "POST", {}, lambda: b""
+h2.printer_busy = lambda: False
+assert "queue changed" in G(h2, "/server/job_queue/start?expect=dry-pla-55c-4h.gcode")
+assert G(h2, "/server/job_queue/start?expect=seam%20test.gcode") is None and h2._checked == "seam test.gcode"
+assert G(h2, "/server/job_queue/start") is None   # Claude and older pages send no expect: the start still pins the job
 print("queue start check passed")
