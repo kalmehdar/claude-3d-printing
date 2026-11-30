@@ -163,17 +163,26 @@ def reslice_source(file, presets, uploads=None):
     for preset in sorted(presets, key=len, reverse=True):   # "fine-text" before "fine"
         if stem.endswith("-" + preset) and len(stem) > len(preset) + 1:
             base = stem[:-len(preset) - 1]
-            for ext in (".3mf", ".stl"):
-                path = os.path.join(uploads, base + ext)
-                if os.path.isfile(path):
-                    return path, base, preset
+            found = [p for p in (os.path.join(uploads, base + e) for e in (".3mf", ".stl")) if os.path.isfile(p)]
+            if found:   # both kept: the one sent last made this file
+                return max(found, key=os.path.getmtime), base, preset
     return None
 
 
 def reslice(req):
     """Slice a file's model again with the filament loaded now; the new G-code replaces the old one of the same name."""
     import orca
-    src = reslice_source(str(req.get("file") or ""), getattr(orca, "PRESETS", {}))
+    file = str(req.get("file") or "")
+    if "/" in file or "\\" in file:   # it goes back on the printer under its bare name: a file in a folder would land elsewhere
+        return 400, {"error": "only files at the top of the printer's storage can be sliced again"}
+    try:   # never swap the G-code of a job that is waiting or running for one made for other heads
+        st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"]
+        queued = {j.get("filename") for j in _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []}
+    except (OSError, ValueError, KeyError) as e:
+        return 502, {"error": f"can't check the printer first: {e}"}
+    if file in queued or (st.get("state") in ("printing", "paused") and st.get("filename") == file):
+        return 409, {"error": "That file is in the queue or printing; take it out of the queue first."}
+    src = reslice_source(file, getattr(orca, "PRESETS", {}))
     if not src:
         return 404, {"error": "This file's model is not on the Workshop computer, so it can't be sliced again here."}
     path, base, preset = src

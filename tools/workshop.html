@@ -1203,17 +1203,20 @@ function modelOf(path) {
     if (stem.endsWith("-" + p) && stem.length > p.length + 1 && models.includes(stem.slice(0, -p.length - 1))) return stem.slice(0, -p.length - 1);
   return "";
 }
+const reslicing = new Set();   // a double tap must not start two slices that upload the same name
 async function resliceFile(path, allow) {   // same model and preset, the filament loaded now; the new file replaces the old one
+  if (reslicing.has(path)) return toast("Already slicing that one");
   const m = S.meta[path] || {}, w = m.filament_weights || m.filament_weight || [], cols = m.filament_colors || String(m.filament_colour || "").split(";");
   const colour = String(cols[Math.max(0, w.findIndex(g => g > 0))] || "#888888");
-  closeSheet(); toast("Slicing " + path.replace(/\.gcode$/i, "") + " again. This takes a minute or two...");
+  closeSheet(); toast("Slicing " + path.replace(/\.gcode$/i, "") + " again with its preset. This takes a minute or two...");
+  reslicing.add(path);
   try {
     const r = await post("/api/reslice", {file: path, colour, allow_substitute: !!allow});
     toast(`Ready with what's loaded: ${r.time}, ${r.total_g} g`); delete S.meta[r.file]; loadFiles();
-  } catch (e) {
-    if (/Not loaded on any head/.test(e.message)) confirmSheet("No head holds that colour", e.message + " Slice it with the nearest loaded colour instead?", "Slice anyway", () => resliceFile(path, true));
+  } catch (e) {   // the confirm sheet must not wait on the slice: it would close whatever sheet is open when it ends
+    if (/Not loaded on any head/.test(e.message)) confirmSheet("No head holds that colour", e.message + " Slice it with the nearest loaded colour instead?", "Slice anyway", () => { resliceFile(path, true); });
     else toast(e.message, true);
-  }
+  } finally { reslicing.delete(path); }
 }
 async function uploadFiles(files) {
   const models = [...files].filter(f => /\.(stl|3mf)$/i.test(f.name));
