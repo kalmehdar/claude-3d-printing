@@ -58,6 +58,8 @@ class Fake(http.server.BaseHTTPRequestHandler):
             return self.reply(200, b"\xff\xd8fakejpeg\xff\xd9", "image/jpeg")
         if p.startswith("/moonraker/printer/print/start"):
             return self.reply(409, {"error": "T0 not loaded into the head (preload_finish)"})
+        if p.startswith("/moonraker/server/job_queue/jump") and self.command == "POST":
+            return self.reply(200, {"result": {"queued_jobs": [], "queue_state": "paused"}})
         if p.startswith("/api/filament") and self.command == "POST":
             return self.reply(200, {"result": "T0: SUNLU PETG generic #1C1C1C"})
         return self.reply(404, {"error": "not found"})
@@ -79,6 +81,7 @@ calls = [
     {"jsonrpc": "2.0", "id": 8, "method": "nonsense/method"},
     {"jsonrpc": "2.0", "id": 9, "method": "tools/call", "params": {"name": "printer_layer_photos", "arguments": {"count": 3}}},
     {"jsonrpc": "2.0", "id": 10, "method": "tools/call", "params": {"name": "printer_calibration", "arguments": {"test": "temperature", "value": "240", "filament": "SUNLU PETG"}}},
+    {"jsonrpc": "2.0", "id": 11, "method": "tools/call", "params": {"name": "printer_queue", "arguments": {"action": "first", "job_id": "0000A1"}}},
 ]
 env = dict(os.environ, WORKSHOP_URL=f"http://127.0.0.1:{srv.server_address[1]}", WORKSHOP_USER="Tester")
 run = subprocess.run([sys.executable, os.path.join(HERE, "printer_mcp.py")], input="\n".join(json.dumps(c) for c in calls) + "\n",
@@ -87,7 +90,7 @@ out = run.stdout
 assert out.strip(), "printer_mcp.py gave no replies: " + run.stderr[-800:]
 replies = {r["id"]: r for r in map(json.loads, out.splitlines())}
 
-assert set(replies) == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, sorted(replies)               # notifications get no reply
+assert set(replies) == {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11}, sorted(replies)               # notifications get no reply
 assert replies[1]["result"]["serverInfo"]["name"] == "printer"
 names = [t["name"] for t in replies[2]["result"]["tools"]]
 assert "printer_start" in names and all(t["inputSchema"]["type"] == "object" for t in replies[2]["result"]["tools"])
@@ -104,6 +107,8 @@ assert replies[5]["result"]["isError"] and "bed is empty" in replies[5]["result"
 assert replies[6]["result"]["isError"] and "not loaded" in replies[6]["result"]["content"][0]["text"]   # Workshop's refusal passes through
 assert replies[7]["result"]["content"][0]["text"] == "T0: SUNLU PETG generic #1C1C1C"
 assert replies[8]["error"]["code"] == -32601
+assert replies[11]["result"]["content"][0]["text"].startswith("Moved to the front"), replies[11]
+assert any(m == "POST" and p == "/moonraker/server/job_queue/jump?job_id=0000A1" for m, p, _, _ in SEEN)
 lp = replies[9]["result"]["content"]
 assert [c["text"] for c in lp if c["type"] == "text"][:3] == ["panel: layer 0 at 06:30", "panel: layer 4 at 06:34", "panel: layer 9 at 06:39"], lp
 assert sum(c["type"] == "image" for c in lp) == 3
