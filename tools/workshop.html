@@ -834,7 +834,8 @@ function render() {
   let rNow = rm.length ? rm[0][1] : 0; for (const [at, m] of rm) { if (at > pos) break; rNow = m; }
   const rDone = rm.length ? rm[0][1] - rNow : 0;
   if (ps.state === "printing" && rDone >= 15 && ps.print_duration) left = rNow * ps.print_duration / rDone;
-  else if (ps.state === "printing" && ds.progress > 0.02) left = ps.print_duration * (1 - ds.progress) / ds.progress;
+  else if (ps.state === "printing" && ds.progress > 0.02) { const d = ps.print_duration || ps.total_duration || 0;   // a drying run never extrudes, so print_duration stays 0
+    left = d * (1 - ds.progress) / ds.progress; }
   else if (active && est) {   // early on: the slicer's estimate, corrected by what past prints really took
     const k = ACC && ACC.n >= 2 ? ACC.time : 1, prep = ACC && ACC.n >= 2 && !(info.current_layer > 0) ? ACC.prep_min * 60 : 0;
     left = Math.max(est * k - ps.print_duration, 0) + prep; guess = true; }
@@ -1624,7 +1625,7 @@ async function loadHistory() {
     const REP = {}; (rich || []).forEach(r => { if (r.why) { const f = REP[r.file] = REP[r.file] || {}; f[r.why] = (f[r.why] || 0) + 1; } });   // reasons per file
     const keeps = f => Object.entries(REP[f] || {}).filter(([, n]) => n > 1).map(([w, n]) => `${w} ${n} times. ${WHY_FIX[w] || ""}`).join(" ");
     const t = tot?.job_totals || {};
-    const month = h.jobs.filter(j => new Date(j.start_time * 1000).getMonth() === new Date().getMonth() && j.status === "completed").length;
+    const month = h.jobs.filter(j => new Date(j.start_time * 1000).getMonth() === new Date().getMonth() && j.status === "completed" && !(R[j.job_id] || {}).drying).length;
     $("#hStats").innerHTML = [["Prints finished", t.total_jobs ?? "-"], ["This month", month], ["Hours printing", t.total_print_time ? (t.total_print_time / 3600).toFixed(1) : "-"], ["Filament used", t.total_filament_used ? (t.total_filament_used / 1000).toFixed(0) + " m" : "-"]]
       .map(([k, v]) => `<div class="stat"><span>${k}</span><b>${v}</b></div>`).join("");
     let lastDay = "";
@@ -1634,7 +1635,7 @@ async function loadHistory() {
       const why = {cancelled: "cancelled", error: "stopped with an error"}[r.result] || "";
       const head = d !== lastDay ? ghead("", d, h.jobs.filter(x => dayLabel(x.start_time) === d).length) : ""; lastDay = d;
       return head + issue({icon: JOB_SI[j.status] || "queued", id: "P-" + parseInt(j.job_id, 16), title: esc(j.filename.replace(/\.gcode$/i, "")),
-        detail: [why ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}${r.why ? ": " + esc(r.why) : ""}</span>` : "", r.who ? "by " + esc(r.who) : "",
+        detail: [r.drying ? "filament drying, nothing printed" : "", why && !r.drying ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}${r.why ? ": " + esc(r.why) : ""}</span>` : "", r.who ? "by " + esc(r.who) : "",
                  a ? `slicer ${hm(j.metadata.estimated_time)}, took ${hm(j.total_duration)} · filament ${Math.round(a.filament * 100)}%` : ""].filter(Boolean).join(" · "),
         tip: j.status.replace("_", " "),
         meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : [hm(j.print_duration), r.total_g ? `<span title="${esc(gs.map(([k, g]) => `${k} ${g} g`).join(", "))}">${Math.round(r.total_g)} g</span>` : (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
@@ -1648,7 +1649,7 @@ async function loadHistory() {
           ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
           ["Keeps stopping", esc(keeps(j.filename))], ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
-        acts: (why ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
+        acts: (why && !r.drying ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
       + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
       : `<div class="empty">No prints yet.</div>`;
     const hm2 = $("#histMore"); if (hm2) hm2.onclick = () => { histAll = !histAll; loadHistory(); };

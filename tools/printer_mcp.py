@@ -672,7 +672,7 @@ def t_history(a):
     lines = []
     for r in rows:
         took = r["duration_s"] / 60
-        lines.append(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["start"]))}  {r["result"]:<9} '
+        lines.append(f'{time.strftime("%Y-%m-%d %H:%M", time.localtime(r["start"]))}  {"drying" if r.get("drying") else r["result"]:<9} '
                      + (f'{took // 60:.0f} h {took % 60:02.0f} min' if took >= 60 else f'{took:.0f} min') + f'  {r["file"]}'
                      + (f'  ({", ".join(f"{h} {g:g} g" for h, g in r["grams"].items())})' if r.get("grams") else "")
                      + (f'  started by {r["who"]}' if r.get("who") else "")

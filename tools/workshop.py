@@ -600,7 +600,7 @@ WEEKLY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", 
 
 def week_lines(rows, now):
     """The Sunday recap from history() rows started in the 7 days before now: prints by result, hours, grams, who, why."""
-    week = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing"]
+    week = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing" and not r.get("drying")]
     if not week:
         return []
     by = collections.Counter(r["result"] for r in week)
@@ -815,6 +815,18 @@ def start_unload(head, action="unload"):
 _last_wake = [0.0]
 
 
+def is_drying(file, meta=None):
+    """A filament drying run, not a print: a dry-... file name, or slicer metadata with a run time but no filament and
+    no object (30 Nov: dry-petg-65c-6h heats the bed for 6 h with spools on it). Nothing is printed, so no photo,
+    no Claude look, no doctor, no spool use; the spools still sit on the bed afterwards."""
+    meta = meta or {}
+    if meta.get("filament_total") or meta.get("filament_weight_total"):
+        return False   # it uses filament: a print, even one named dry-box-lid
+    if re.match(r"(?i)dry(ing)?[-_ ]", os.path.basename(file or "")):
+        return True
+    return bool(meta.get("estimated_time")) and not meta.get("object_height")
+
+
 _doctored = set()   # (file, run folder, message) the print doctor has already looked at after a printer pause
 
 
@@ -833,7 +845,10 @@ def alert_change(prev, s, folder=None):
     c = print_cost(meta, split_use((s.get("filament_used_m") or 0) * 1000, meta)) if meta else 0
     if c:
         took = (took + ", " if took else "") + f"about £{c:.2f}"   # the print's cost on the phone (Khalid, 23 Nov)
-    msg = {"paused": (f"Print paused: {f}", (s.get("message") or "Check the printer before resuming.").strip(), "warn"),
+    dry = is_drying(s.get("file"), meta)
+    msg = {"complete": (f"Drying finished: {f}", "Let the spools cool, then take them off the bed and tap \"I took it off\".", "good"),
+           "cancelled": (f"Drying stopped: {f}", "Take the spools off the bed when they are cool.", "info")}.get(s["state"]) if dry else None
+    msg = msg or {"paused": (f"Print paused: {f}", (s.get("message") or "Check the printer before resuming.").strip(), "warn"),
            "complete": (f"Print finished: {f}", f"Took {took}. Let the bed cool before taking it off." if took else "Let the bed cool before taking it off.", "good"),
            "cancelled": (f"Print cancelled: {f}", took and f"After {took}.", "bad"),
            "error": (f"Printer error: {f}", (s.get("message") or "Look at the printer.").strip(), "bad")}.get(s["state"])
@@ -860,10 +875,10 @@ def alert_change(prev, s, folder=None):
         # what went wrong, while the photos are fresh; not after a cancel before anything printed (24 Nov: two cancels
         # during heating each cost a Claude call and a phone push diagnosing an empty plate)
         printed = (s.get("printing_min") or 0) >= 1 or (s.get("filament_used_m") or 0) >= 0.2
-        if s.get("file") and (s["state"] == "error" or (s["state"] == "cancelled" and printed)):
+        if s.get("file") and not dry and (s["state"] == "error" or (s["state"] == "cancelled" and printed)):
             import threading
             threading.Thread(target=print_doctor, args=(s["file"], "the print " + ("stopped with an error: " + (s.get("message") or "") if s["state"] == "error" else "was cancelled")), daemon=True).start()
-        if s["state"] == "complete":   # Claude looks at what came out (Khalid, 22 Nov: Claude does the jobs without being asked)
+        if s["state"] == "complete" and not dry:   # Claude looks at what came out (Khalid, 22 Nov: Claude does the jobs without being asked)
             import threading
             def lift_then_look(f=s.get("file") or ""):
                 try:
@@ -873,7 +888,7 @@ def alert_change(prev, s, folder=None):
                     print("bed lift or gallery photo after the print failed:", e, flush=True)
                 finish_look(f)
             threading.Thread(target=lift_then_look, daemon=True).start()
-        if s["state"] in ("complete", "cancelled", "error"):   # what it really used comes off the spools
+        if s["state"] in ("complete", "cancelled", "error") and not dry:   # what it really used comes off the spools
             try:
                 if meta is None:
                     raise OSError("no metadata for " + str(s.get("file")))
@@ -2029,7 +2044,8 @@ def history(limit=30, jobs=None, photos=None, who=None, whys=None):
                     "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
                     "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
                     "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True),
-                    "why": w.get("why") if isinstance(w := whys.get(j.get("job_id")), dict) else None})
+                    "why": w.get("why") if isinstance(w := whys.get(j.get("job_id")), dict) else None,
+                    "drying": is_drying(j.get("filename"), meta)})
     return out
 
 
