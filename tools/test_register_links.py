@@ -8,7 +8,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 import workshop  # noqa: E402
 
 reg = os.path.join(tempfile.mkdtemp(), "filament.md")
-open(reg, "w").write("""# Filament
+open(reg, "w", encoding="utf-8").write("""# Filament
 | Spool | Material | Colour | Price per kg | Link |
 | --- | --- | --- | --- | --- |
 | SnapSpeed PLA (RFID) | PLA | Blue | £20 | https://shop.example/blue |

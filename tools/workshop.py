@@ -2003,10 +2003,41 @@ def starter_lookup():
     except OSError:
         pass
 
+    added = print_who()
+
     def who(j):
         t = int((j.get("start_time") or 0) // 60)
-        return next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+        logged = next((starters[(j.get("filename"), t + d)] for d in (0, -1, 1, -2, 2) if (j.get("filename"), t + d) in starters), None)
+        a = added.get(str(j.get("job_id")))
+        return logged or (a.get("who") if isinstance(a, dict) else None)   # a logged start wins over a name added later
+    who.logged = lambda j: any((j.get("filename"), int((j.get("start_time") or 0) // 60) + d) in starters for d in (0, -1, 1, -2, 2))
     return who
+
+
+WHO = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "print-who.json")   # {job_id: {who, by, t}}
+_who_lock = _threading.Lock()
+
+
+def print_who(job_id=None, name=None, by="", now=None):
+    """Who printed a job that was started at the printer's screen or in Fluidd, added afterwards from History (Khalid,
+    30 Nov). With job_id and name, saves it (a second answer replaces the first); the months, the people split and the
+    Sunday recap read it through starter_lookup."""
+    try:
+        d = json.load(open(WHO, encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    if job_id is None:
+        return d
+    name = re.sub(r"[^\w .'-]", "", str(name or ""))[:24].strip()
+    if not name:
+        raise ValueError("say who printed it")
+    with _who_lock:
+        d = print_who()
+        d[str(job_id)[:40]] = {"who": name, "by": by, "t": time.time() if now is None else now}
+        os.makedirs(os.path.dirname(WHO), exist_ok=True)
+        write_atomic(WHO, json.dumps(d))
+    return d
 
 
 WHY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "fail-why.json")   # {job_id: {why, who, t}}
@@ -2066,7 +2097,8 @@ def history(limit=30, jobs=None, photos=None, who=None, whys=None):
                     "duration_s": round(j.get("total_duration") or 0), "printing_s": round(j.get("print_duration") or 0),
                     "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
                     "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
-                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True),
+                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j),
+                    "who_added": bool(who(j)) and not getattr(who, "logged", lambda _: True)(j), "exists": j.get("exists", True),
                     "why": w.get("why") if isinstance(w := whys.get(j.get("job_id")), dict) else None,
                     "drying": is_drying(j.get("filename"), meta)})
     return out
@@ -3444,6 +3476,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(500, {"error": f"could not save the reason: {e}"})
             record("said why a print stopped: " + why, st.get("filename") or "", who=actor(self))
             return self.send(200, {"ok": True, "why": why})
+        if p == "/api/print-who" and self.command == "POST":   # {job_id, who}: who printed one started outside Workshop
+            try:
+                r = json.loads(self.body() or b"{}")
+                job, name = str(r["job_id"])[:40], r["who"]
+                try:
+                    st = _get("/server/history/job?uid=" + urllib.parse.quote(job))["job"]
+                except urllib.error.HTTPError:
+                    return self.send(404, {"error": "no such print in the printer's history"})
+                except OSError as e:
+                    return self.send(502, {"error": f"could not check that print: {e}"})
+                if is_drying(st.get("filename"), st.get("metadata") or {}):
+                    raise ValueError("a filament drying run is not a print")
+                if starter_lookup().logged(st):
+                    raise ValueError("Workshop already logged who started this print")
+                saved = print_who(job, name, by=actor(self))[job]["who"]
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                return self.send(500, {"error": f"could not save the name: {e}"})
+            record("said who printed it: " + saved, st.get("filename") or "", who=actor(self))
+            return self.send(200, {"ok": True, "who": saved})
         if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
             try:
                 return self.send(200, needs_now(bed()))
