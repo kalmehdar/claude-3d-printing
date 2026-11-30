@@ -1806,6 +1806,11 @@ function renderBanner() {
     if (parked.length) { sub = (sub ? sub + " " : "") + `${parked.map(i => "T" + i).join(", ")} ${parked.length > 1 ? "are" : "is"} only parked at the feeder: load from the printer's screen before printing with ${parked.length > 1 ? "them" : "it"}.`; if (!cls) cls = "warn"; }
   }
   const takeOff = S.bed && S.bed.state === "part waiting" && ps.state !== "printing" && ps.state !== "paused";
+  // after a drying run (dry-petg-...): one tap marks the spools that were in it as dried today, so the open-days warnings reset
+  const dryFile = takeOff && /^dry(ing)?[-_ ]/i.test((S.bed.file || "").split("/").pop()) ? S.bed.file : "";
+  const dryMat = (dryFile.match(/pla|petg|tpu|abs|asa/i) || [""])[0].toUpperCase(), types = (S.status.print_task_config || {}).filament_type || [];
+  const dryHeads = dryFile ? [0, 1, 2, 3].filter(i => ((S.spools || {}).heads || {})["T" + i] && (!dryMat || String(types[i] || "").toUpperCase() === dryMat)) : [];
+  if (dryFile) { text = `Drying done: ${dryFile.replace(/\.gcode$/i, "")}`; sub = `Let the spools cool, take them off the bed, then tap "I took it off".${dryHeads.length ? " Mark the ones you dried:" : ""}`; }
   const doneFile = ps.state === "complete" || takeOff ? (S.bed && S.bed.state === "part waiting" && S.bed.file) || ps.filename : "";
   if (doneFile && (!S.done || S.done.file !== doneFile || Date.now() - S.done.t > 120000)) loadDone(doneFile);   // the photo lands minutes after the end
   const dn = doneFile && S.done && S.done.file === doneFile ? S.done : null, rec = dn && dn.rec, chk = dn && dn.chk;
@@ -1815,10 +1820,11 @@ function renderBanner() {
       chk ? `Claude's look: <b>${esc(chk.quality)}</b>${chk.flaws && chk.flaws.length ? " (" + esc(chk.flaws.join(", ").replace(/_/g, " ")) + ")" : ""}. ${esc(chk.reason || "")}` : ""].filter(Boolean).join("<br>")}</div></div>` : "";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
   if (!text && !sub) { b.hidden = true; return; }
-  b.hidden = false; b.className = "banner " + cls; const html = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}`;
+  b.hidden = false; b.className = "banner " + cls; const html = `<div>${esc(text)}${sub ? `<small>${esc(sub)}</small>` : ""}${doneHtml}</div>${takeOff ? `<button class="btn sm" id="tookOff">I took it off</button>` : ""}${idle && S.plate ? `<button class="btn sm" id="plateSw">I put the ${other} plate on</button>` : ""}${showMaint ? `<button class="btn sm" id="maintGo">What's due</button>` : ""}${dryHeads.map(i => `<button class="btn sm" data-bdried="${i}">T${i} dried</button>`).join("")}`;
   if (b._html !== html) { b.innerHTML = html; b._html = html; }   // unchanged: keep the nodes, so the finished photo does not reload every poll
   if (showMaint) $("#maintGo").onclick = () => { go("printer"); setTimeout(() => $("#maintCard").scrollIntoView({behavior: "smooth", block: "start"}), 100); };
   if (idle && S.plate) $("#plateSw").onclick = async () => { try { S.plate = (await post("/api/plate", {plate: other})).plate; toast(`The ${S.plate} plate is on`); render(); } catch (e) { toast(e.message, true); } };
+  b.querySelectorAll("[data-bdried]").forEach(x => x.onclick = async () => { try { await post("/api/spools", {head: "T" + x.dataset.bdried, dried: true}); toast(`T${x.dataset.bdried} marked dried today`); x.disabled = true; await loadSpools(); } catch (e) { toast(e.message, true); } });
   if (takeOff) $("#tookOff").onclick = async () => { try { S.bed = await post("/api/bed"); toast("Bed marked clear"); render(); } catch (e) { toast(e.message, true); } };
 }
 // the finished print for the Now banner: the gallery photo, real time and grams per head (History's record), Claude's final look
