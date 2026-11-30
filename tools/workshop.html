@@ -1635,7 +1635,7 @@ async function loadHistory() {
       const why = {cancelled: "cancelled", error: "stopped with an error"}[r.result] || "";
       const head = d !== lastDay ? ghead("", d, h.jobs.filter(x => dayLabel(x.start_time) === d).length) : ""; lastDay = d;
       return head + issue({icon: JOB_SI[j.status] || "queued", id: "P-" + parseInt(j.job_id, 16), title: esc(j.filename.replace(/\.gcode$/i, "")),
-        detail: [r.drying ? "filament drying, nothing printed" : "", why && !r.drying ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}${r.why ? ": " + esc(r.why) : ""}</span>` : "", r.who ? "by " + esc(r.who) : "",
+        detail: [r.drying ? "filament drying, nothing printed" : "", why && !r.drying ? `<span class="${r.result === "error" ? "hbad" : ""}">${why}${r.why ? ": " + esc(r.why) : ""}</span>` : "", r.who ? "by " + esc(r.who) : r.id && !r.drying && j.status !== "in_progress" ? "not via Workshop" : "",
                  a ? `slicer ${hm(j.metadata.estimated_time)}, took ${hm(j.total_duration)} · filament ${Math.round(a.filament * 100)}%` : ""].filter(Boolean).join(" · "),
         tip: j.status.replace("_", " "),
         meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : [hm(j.print_duration), r.total_g ? `<span title="${esc(gs.map(([k, g]) => `${k} ${g} g`).join(", "))}">${Math.round(r.total_g)} g</span>` : (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
@@ -1649,7 +1649,7 @@ async function loadHistory() {
           ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
           ["Keeps stopping", esc(keeps(j.filename))], ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
-        acts: (why && !r.drying ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
+        acts: (r.id && !r.drying && j.status !== "in_progress" && (!r.who || r.who_added) ? `<button class="btn sm ghost" data-pwho="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.who ? "Change who" : "Who printed this?"}</button>` : "") + (why && !r.drying ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
       + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
       : `<div class="empty">No prints yet.</div>`;
     const hm2 = $("#histMore"); if (hm2) hm2.onclick = () => { histAll = !histAll; loadHistory(); };
@@ -1725,6 +1725,7 @@ $("#calSave").onclick = async () => {
 const runKey = j => (j.filename.split("/").pop().replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9_.-]/g, "_").replace(/^\.+/, "") || "job") + "-" + j.job_id;   // matches printer.run_folder
 $("#hList").addEventListener("click", e => { const p = e.target.closest("[data-photos]"); if (p) return openPhotos(p.dataset.photos);
   const w = e.target.closest("[data-why]"); if (w) return whySheet(w.dataset.why, w.dataset.file);
+  const pw = e.target.closest("[data-pwho]"); if (pw) return printWhoSheet(pw.dataset.pwho, pw.dataset.file);
   const b = e.target.closest("[data-again]"); if (b) addToQueue(b.dataset.again); });
 // one tap on what went wrong with a stopped print, so History and Claude can see patterns (Khalid, 30 Nov)
 const WHY_FIX = {"came off the bed": "Wash the plate with soap and water, add a brim, and use glue stick for PETG on the smooth plate.",
@@ -1740,6 +1741,17 @@ function whySheet(jobId, file) {
     try { await post("/api/why", {job_id: jobId, why: x.dataset.pick}); toast("Saved"); closeSheet(); loadHistory(); } catch (err) { toast(err.message, true); } });
 }
 
+// a print started at the printer's screen or in Fluidd has no name; one tap adds it so the months and the recap count it (Khalid, 30 Nov)
+function printWhoSheet(jobId, file) {
+  const b = openSheet("Who printed this?", `<p class="note">${esc(file.replace(/\.gcode$/i, ""))} was started at the printer or in Fluidd, so no name was logged.</p>
+    <div class="actions"><button class="btn" data-pw="Khalid">Khalid</button><button class="btn" data-pw="Mohamed">Mohamed</button></div>
+    <div class="field" style="margin-top:12px"><label for="pwOther">Someone else</label><input id="pwOther" maxlength="24"></div>
+    <div class="actions"><button class="btn primary" id="pwSave">Save</button></div>`);
+  const save = async n => { n = (n || "").trim(); if (!n) return;
+    try { await post("/api/print-who", {job_id: jobId, who: n}); toast("Saved"); closeSheet(); loadHistory(); } catch (err) { toast(err.message, true); } };
+  b.querySelectorAll("[data-pw]").forEach(x => x.onclick = () => save(x.dataset.pw));
+  b.querySelector("#pwSave").onclick = () => save(b.querySelector("#pwOther").value);
+}
 
 /* ---------- who, head states, banner, alerts, activity ---------- */
 function who() { try { return localStorage.getItem("workshop-user") || ""; } catch (e) { return ""; } }
