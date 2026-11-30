@@ -132,11 +132,11 @@ def t_status(_):
     except (RuntimeError, KeyError, ValueError, TypeError):
         pass
     try:   # grams left on each head's spool (Workshop counts what each print really used)
-        heads = http("GET", "/api/spools").get("heads", {})
-        left = [f'{h} {v["spool"]}: about {max(0, v["start_g"] - v["used_g"]):.0f} g left' for h, v in sorted(heads.items())]
+        import workshop
+        left = workshop.spool_notes(http("GET", "/api/spools").get("heads", {}), tc.get("filament_type") or [])
         if left:
             lines.append("Spools: " + "; ".join(left))
-    except (RuntimeError, KeyError, ValueError):
+    except (RuntimeError, KeyError, ValueError, TypeError):   # TypeError: a record with no start weight leaves the line out
         pass
     if ps.get("message"):
         lines.append("Message: " + ps["message"])
@@ -151,6 +151,12 @@ def t_status(_):
     recent = [a for a in http("GET", "/api/alerts") if time.time() - a["t"] < 3600][:3]
     for a in recent:
         lines.append(f'Warning {time.strftime("%H:%M", time.localtime(a["t"]))}: {a["text"]}' + (f' - {a["advice"]}' if a["advice"] else ""))
+    try:   # what needs a person, the morning alert's list: said first, so Claude mentions it before anything else
+        needs = http("GET", "/api/needs")
+        if isinstance(needs, list) and needs:
+            lines = ["Needs a person (mention these first):", *("- " + str(n) for n in needs), ""] + lines
+    except (RuntimeError, KeyError, ValueError, TypeError):
+        pass
     return "\n".join(lines)
 
 
@@ -387,6 +393,11 @@ def t_queue(a):
     if act == "remove":
         mr("DELETE", "/server/job_queue/job?job_ids=" + q(a["job_id"]))
         return "Removed."
+    if act == "first":   # by job id, so a list read a minute ago cannot drop or repeat jobs
+        if not a.get("job_id"):
+            raise RuntimeError("first needs a job_id from the list")
+        mr("POST", "/server/job_queue/jump?job_id=" + q(a["job_id"]))
+        return "Moved to the front: it prints next."
     if act == "hold":
         mr("POST", "/server/job_queue/pause")
         return "Queue held."
@@ -396,7 +407,15 @@ def t_queue(a):
         http("POST", "/api/bed")   # as printer_start does: the person said it is empty, so Workshop's bed check lets it through
         mr("POST", "/server/job_queue/start")
         return "Started the next job; the queue is held again behind it."
-    raise RuntimeError("action is list, add, remove, hold or start")
+    raise RuntimeError("action is list, add, remove, first, hold or start")
+
+
+def t_maintenance(a):
+    rows = http("POST", "/api/maintenance", {"task": a["done"]}) if a.get("done") else http("GET", "/api/maintenance")
+    def line(m):
+        last = f', last by {m["who"]}' if m.get("who") else ""
+        return f'{m["task"]}: {m["what"]} ({m["since"]} of {m["every"]} {m["unit"]}{last}){" DUE" if m["due"] else ""}'
+    return (f'Marked {a["done"]} done.\n' if a.get("done") else "") + "\n".join(line(m) for m in rows)
 
 
 def t_plate(a):
@@ -707,8 +726,9 @@ TOOLS = [
      {"spaghetti": {"type": "boolean", "description": "true on, false off"},
       "sensitivity": {"type": "string", "enum": ["low", "high"]}}, t_detector),
     ("printer_cancel", "Cancel the current print (it cannot be resumed). Confirm with the person first unless the print is failing.", {}, t_simple("cancel")),
-    ("printer_queue", "The job queue: list, add a file, remove a job, hold the queue, or start the next job (bed_clear needed).",
-     {"action": {"type": "string", "enum": ["list", "add", "remove", "hold", "start"]}, "filename": {"type": "string"},
+    ("printer_queue", "The job queue: list, add a file, remove a job, move a job to the front (first, by job_id), hold the queue, "
+     "or start the next job (bed_clear needed).",
+     {"action": {"type": "string", "enum": ["list", "add", "remove", "first", "hold", "start"]}, "filename": {"type": "string"},
       "job_id": {"type": "string"}, "bed_clear": {"type": "boolean"}}, t_queue, ["action"]),
     ("printer_unload", "Unload a head's filament back to its spool (Snapmaker U1), or all heads. Not during a print.",
      {"head": {"type": "string", "description": "T0 to T3, or all"}}, t_unload, ["head"]),
@@ -728,6 +748,9 @@ TOOLS = [
     ("printer_spools", "The spools in Spoolman, head by head: grams left, used, and which need reordering (under 200 g).", {}, t_spools),
     ("printer_costs", "Filament and cost per month and per person who started the prints, from the printer's own measure.", {}, t_costs),
     ("printer_plan", "The queue as a plan: when each job would start and finish after the current print, and any that would start in the quiet hours (03:00 to 08:00, when no new print starts).", {}, t_plan),
+    ("printer_maintenance", "The printer's maintenance jobs (wash the plate, grease the rods, ...) with how far each is into its "
+     "interval and which are DUE. done=<task> marks one done, only after the person says they did it.",
+     {"done": {"type": "string", "description": "task key from the list, e.g. plate"}}, t_maintenance),
     ("printer_plate", "Which build plate is on the printer (textured or smooth PEI), or record that the person swapped it. Slicing uses it.",
      {"plate": {"type": "string", "enum": ["textured", "smooth"], "description": "set only when the person says they changed the plate"}}, t_plate, []),
     ("printer_upload_model", "Slice an STL or 3MF from this computer on the Workshop computer and send it to the printer (optionally queue it). An STL goes on the head holding the given colour. A painted or multicolour 3MF saved for another printer (Bambu H2D, X2D, A1) keeps its colours, each on the loaded head nearest in colour, and its supports and prime tower; if a colour it uses is not loaded it is refused unless allow_substitute. Never starts a print.",

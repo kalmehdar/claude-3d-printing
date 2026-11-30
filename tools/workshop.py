@@ -155,6 +155,45 @@ def slice_upload(name, data, req):
     return slice_parts(d, [(stem, path, "#" + str(colour).lstrip("#"))], req)
 
 
+def reslice_source(file, presets, uploads=None):
+    """(model path, design id, preset) for a G-code file made from a model sent from the page ("<name>-<preset>.gcode"
+    from uploads/<name>.stl or .3mf), else None: what lets an old PETG job be sliced again for what is loaded now."""
+    uploads = uploads or UPLOADS
+    stem = re.sub(r"\.gcode$", "", os.path.basename(file or ""), flags=re.I)
+    for preset in sorted(presets, key=len, reverse=True):   # "fine-text" before "fine"
+        if stem.endswith("-" + preset) and len(stem) > len(preset) + 1:
+            base = stem[:-len(preset) - 1]
+            found = [p for p in (os.path.join(uploads, base + e) for e in (".3mf", ".stl")) if os.path.isfile(p)]
+            if found:   # both kept: the one sent last made this file
+                return max(found, key=os.path.getmtime), base, preset
+    return None
+
+
+def reslice(req):
+    """Slice a file's model again with the filament loaded now; the new G-code replaces the old one of the same name."""
+    import orca
+    file = str(req.get("file") or "")
+    if "/" in file or "\\" in file:   # it goes back on the printer under its bare name: a file in a folder would land elsewhere
+        return 400, {"error": "only files at the top of the printer's storage can be sliced again"}
+    try:   # never swap the G-code of a job that is waiting or running for one made for other heads
+        st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"]
+        queued = {j.get("filename") for j in _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []}
+    except (OSError, ValueError, KeyError) as e:
+        return 502, {"error": f"can't check the printer first: {e}"}
+    if file in queued or (st.get("state") in ("printing", "paused") and st.get("filename") == file):
+        return 409, {"error": "That file is in the queue or printing; take it out of the queue first."}
+    src = reslice_source(file, getattr(orca, "PRESETS", {}))
+    if not src:
+        return 404, {"error": "This file's model is not on the Workshop computer, so it can't be sliced again here."}
+    path, base, preset = src
+    colour = req.get("colour") or "#888888"
+    if not re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(colour)):
+        return 400, {"error": "colour is a hex code like #1c1c1c"}
+    sub = {"preset": preset, "upload": True, "queue": False, "allow_substitute": req.get("allow_substitute") is True,
+           "glue": req.get("glue") is True, "set": []}
+    return slice_parts({"id": base, "name": base}, [(base, path, "#" + str(colour).lstrip("#"))], sub)
+
+
 def pale(colour):
     """White, cream, light grey: the colours a short prime stains."""
     import make_3mf
@@ -306,6 +345,27 @@ ADVICE = [   # printer messages seen on the U1, and what the person should do ab
 ]
 
 
+def queue_who(jobs, lines):
+    """{job_id: who} for queued jobs: the person whose "queued" (or "sliced and queued") entry for that file is nearest the
+    job's time_added, within ten minutes. Adds that went straight to Moonraker (printer.py on a laptop) were never logged."""
+    adds = []
+    for line in lines:
+        try:
+            a = json.loads(line)
+        except ValueError:
+            continue
+        if a.get("what") in ("queued", "sliced and queued") and a.get("detail"):
+            for f in a["detail"].split(": ", 1)[0].split(","):   # the page may queue several files in one request
+                adds.append((f.strip(), a.get("t") or 0, a.get("who") or "someone"))
+    out = {}
+    for j in jobs:
+        near = [(abs(t - j.get("time_added", 0)), who) for f, t, who in adds if f == j.get("filename")]
+        near = [x for x in near if x[0] <= 600]
+        if near:
+            out[j["job_id"]] = min(near)[1]
+    return out
+
+
 def actor(handler):
     who = re.sub(r"[^\w .'-]", "", handler.headers.get("X-Workshop-User") or "")[:24].strip()
     return who or "someone"
@@ -359,6 +419,113 @@ def warn_idle_heat(s):
             pass
         record(f"warned: {text}", who="Workshop")
         printer.push("Heater left on", text + ". " + a["advice"], "warn", click=CFG.get("url"))
+
+
+BED_NUDGE_H = 2      # hours a finished part may sit on the bed before Workshop reminds the phones
+_bed_told = set()    # bed records (their time) already nudged about
+
+
+def london_time(t):
+    """The time at home: the Workshop box runs on UTC, an hour behind London in summer."""
+    import datetime
+    try:
+        import zoneinfo
+        return datetime.datetime.fromtimestamp(t, zoneinfo.ZoneInfo("Europe/London"))
+    except Exception:   # no time-zone data on the box: its own clock
+        return datetime.datetime.fromtimestamp(t)
+
+
+def london_hour(t):
+    return london_time(t).hour
+
+
+def bed_nudge(b, now, told=_bed_told, hours=BED_NUDGE_H):
+    """A reminder when a part has sat on the bed for hours (29 Nov: turbo-granny sat there from 23:02 into the morning and
+    nobody could print). Once per part, and only between 08:00 and 22:00 so a late finish is not a push in the night."""
+    t = b.get("t") or 0
+    if b.get("state") != "part waiting" or t in told or now - t < hours * 3600 or not 8 <= london_hour(now) < 22:
+        return None
+    told.add(t)
+    name = (b.get("file") or "A print").removesuffix(".gcode")
+    return f"{name} has been on the bed for {int((now - t) // 3600)} h. Take it off and tap \"I took it off\" so the next print can start."
+
+
+def warn_bed_waiting():
+    import printer
+    b = bed()
+    if b.get("t") and morning_sent()[1] == b.get("t"):   # the morning summary already said this part is on the bed
+        return
+    text = bed_nudge(b, time.time())
+    if text:
+        record("reminded: part still on the bed", who="Workshop")
+        printer.push("Part still on the bed", text, "info", click=CFG.get("url"))
+
+
+MORNING = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "morning.txt")   # the date it last went out (a restart must not send it twice)
+
+
+def morning_lines(b, maint, heads, queue, low_g=None):
+    """What needs a person this morning, one line each; empty when nothing does (then no push at all)."""
+    low_g = LOW_G if low_g is None else low_g
+    out = []
+    if b.get("state") == "part waiting":
+        name = re.sub(r"\.gcode$", "", b.get("file") or "A print")
+        out.append(f'{name} is still on the bed: take it off and tap "I took it off".')
+    due = [m["what"].split(":")[0] for m in maint if m.get("due")]
+    if due:
+        out.append("Maintenance due: " + "; ".join(due) + ".")
+    low = [f'{h} {v.get("spool", "")} about {max(0, v.get("start_g", 0) - v.get("used_g", 0)):.0f} g' for h, v in sorted(heads.items())
+           if v.get("start_g", 0) - v.get("used_g", 0) < low_g]
+    if low:
+        out.append("Running low: " + "; ".join(low) + ".")
+    if queue:
+        out.append(f'{len(queue)} job{"s" if len(queue) > 1 else ""} waiting in the queue: {queue[0]["filename"]}' + (" and more." if len(queue) > 1 else "."))
+    return out
+
+
+def needs_now(b):
+    """morning_lines with the queue and maintenance read now; a slow or odd printer answer just leaves its line out."""
+    try:
+        queue = [j for j in _get("/server/job_queue/status", timeout=5).get("queued_jobs") or [] if j.get("filename")]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        queue = []
+    try:
+        maint = maintenance()
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        maint = []
+    heads = {h: v for h, v in spools().items() if isinstance(v, dict)}
+    return morning_lines(b, maint, heads, queue)
+
+
+def morning_sent():
+    """(date, bed record time) of the last morning summary, from MORNING."""
+    try:
+        parts = open(MORNING, encoding="utf-8").read().split()
+        return parts[0], float(parts[1]) if len(parts) > 1 else 0.0
+    except (OSError, ValueError, IndexError):
+        return "", 0.0
+
+
+def morning_summary(now=None):
+    """Once a day, the first watcher pass from 08:00 London time: one push listing what needs a person, or nothing."""
+    import printer
+    now = time.time() if now is None else now
+    home = london_time(now)
+    today = home.date().isoformat()
+    if home.hour < 8 or morning_sent()[0] == today:
+        return None
+    b = bed()
+    # the date goes down before the push (a failing push must not repeat every pass), with the bed record it mentioned,
+    # so the 2-hour bed reminder stays quiet about that part even after a restart
+    os.makedirs(os.path.dirname(MORNING), exist_ok=True)
+    with open(MORNING, "w", encoding="utf-8") as f:
+        f.write(f'{today} {(b.get("t") or 0) if b.get("state") == "part waiting" else 0}')
+    lines = needs_now(b)
+    if not lines:
+        return None
+    record("morning summary: " + " ".join(lines), who="Workshop")
+    printer.push("Workshop this morning", "\n".join(lines), "info", click=CFG.get("url"))
+    return lines
 
 
 def scan_alerts():
@@ -429,6 +596,15 @@ def watch_alerts():
             if s["state"] in ("complete", "cancelled", "error", "standby") and _WATCH_PAUSED:
                 watch_paused(None, drop=True)   # no run is going: a pause left from a restart mid-pause can't gate the next one
             prev = s["state"]
+            try:   # printing or not: 08:00 is 08:00
+                morning_summary()
+            except Exception as e:
+                print("morning summary failed:", e, flush=True)
+            if s["state"] not in ("printing", "paused"):
+                try:   # its own guard: a fault here must not skip the photos and alerts below
+                    warn_bed_waiting()
+                except Exception as e:
+                    print("bed reminder failed:", e, flush=True)
             if s["state"] == "printing" and s.get("active_head") and head and s["active_head"] != head:
                 head_check = True
             head = s.get("active_head") if s["state"] == "printing" else None
@@ -1542,6 +1718,35 @@ def dry_days(material):
     return next((d for k, d in DRY_DAYS.items() if m.startswith(k)), 14)
 
 
+def spool_mismatch(name, printer_type):
+    """The material Workshop's spool record names when the printer reports another ("PETG"), else "": a spool swapped on
+    the printer's screen without New spool leaves grams and open days counting the old one (29 Nov: T0/T1). Mirrors
+    spoolMismatch in workshop.html."""
+    said = re.search(r"\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b", str(name or "").upper())
+    t = re.sub(r"^NYLON", "PA", str(printer_type or "").upper())
+    if not said or not t or t == "NONE":   # NONE: no type set on the printer, nothing to compare
+        return ""
+    return "" if t.startswith(said.group(1).replace("NYLON", "PA")) else said.group(1)
+
+
+def spool_notes(heads, types, now=None):
+    """One line per recorded head for Claude: grams left, and what is wrong with the record or the spool."""
+    now = time.time() if now is None else now
+    out = []
+    for h, v in sorted(heads.items()):
+        i = int(h[1:]) if h[1:].isdigit() else -1
+        pt = types[i] if 0 <= i < len(types) else ""
+        line = f'{h} {v["spool"]}: about {max(0, v["start_g"] - v.get("used_g", 0)):.0f} g left'
+        odd = spool_mismatch(v["spool"], pt)
+        days = (now - max(v.get("since") or 0, v.get("dried") or 0)) / 86400
+        if odd:
+            line += f" (WRONG RECORD? it says {odd}, the printer reports {pt}: grams and open days are off until New spool, or Set if the printer is wrong)"
+        elif v.get("since") and days > dry_days(pt):
+            line += f" (open {days:.0f} days, limit {dry_days(pt)} for {pt or 'this material'}: may string, dry it first)"
+        out.append(line)
+    return out
+
+
 def damp_heads(meta, data=None, materials=None, now=None):
     """Heads this file uses whose spool has been open longer than its material's limit since New spool or Dried:
     ["T0 PETG open 9 days without drying (limit 7): expect stringing; dry it first"]. Heads with no spool recorded are not judged."""
@@ -2366,7 +2571,7 @@ PROXY_OK = {
             "/server/files/list", "/server/files/metadata", "/server/files/gcodes/", "/server/files/timelapse/", "/server/gcode_store"),
     "POST": ("/printer/print/start", "/printer/print/pause", "/printer/print/cancel",   # resume only via /api/control (its checks)
              "/printer/gcode/script", "/server/job_queue/job", "/server/job_queue/start", "/server/job_queue/pause",
-             "/server/files/upload"),
+             "/server/job_queue/jump", "/server/files/upload"),
     "DELETE": ("/server/files/gcodes/", "/server/job_queue/job"),
 }
 
@@ -2731,6 +2936,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         """(what, detail) for the activity log when a request changes something on the printer, else None."""
         q = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
         one = lambda k: (q.get(k) or [""])[0]
+        if self.command == "POST" and path.startswith("/server/job_queue/jump"):
+            return "moved to the front of the queue", one("job_id")
         if self.command == "POST":
             for key, what in (("/printer/print/start", "started"), ("/printer/print/pause", "paused"), ("/printer/print/resume", "resumed"),
                               ("/printer/print/cancel", "cancelled"), ("/server/job_queue/job", "queued"), ("/server/job_queue/pause", "held the queue"),
@@ -2911,7 +3118,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             conf = printer_conf()
             push = (f'{conf.get("ntfy_server", "https://ntfy.sh").rstrip("/")}/{conf["ntfy_topic"]}' if conf.get("ntfy_topic") else None)
             return self.send(200, {"printer": CFG["printer"], "profile": CFG["profile"], "slicer": slicer, "live_camera": live, "live_relay": CFG.get("live_relay"), "printer_screen": screen, "push": push, "boot": BOOT,
-                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register"))})
+                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register")),
+                                   "models": sorted({os.path.splitext(n)[0] for n in (os.listdir(UPLOADS) if os.path.isdir(UPLOADS) else []) if n.lower().endswith((".stl", ".3mf"))})})
         m = re.fullmatch(r"/gallery-photo/([\w-]+\.jpg)", p)
         if m:
             f = os.path.join(GALLERY, m.group(1))
@@ -2988,6 +3196,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 plate(name, who=actor(self))
                 record(f"put the {name} plate on", "", who=actor(self))
             return self.send(200, plate())
+        if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
+            try:
+                return self.send(200, needs_now(bed()))
+            except Exception as e:   # always an answer, never a dropped connection
+                return self.send(502, {"error": str(e)})
         if p == "/api/maintenance":   # GET the list; POST {"task"} marks one done (who did it is logged)
             try:
                 task = str(json.loads(self.body() or b"{}").get("task", "")) if self.command == "POST" else None
@@ -3050,6 +3263,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         "print": re.sub(r"_\d{14}$", "", f["path"][:-4])} for f in vids[:40]])
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": str(e)})
+        if p == "/api/queue-who":   # who added each queued job, from the activity log
+            import printer
+            try:
+                jobs = _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []
+            except (OSError, ValueError, KeyError) as e:
+                return self.send(502, {"error": str(e)})
+            if not jobs:
+                return self.send(200, {})
+            try:   # the log only grows: read its last 1 MB (thousands of entries; a queued job waits hours, not months)
+                with open(printer.ACTIVITY, "rb") as f:
+                    f.seek(max(0, os.path.getsize(printer.ACTIVITY) - 1_000_000))
+                    lines = f.read().decode("utf-8", "replace").splitlines()
+            except OSError:   # no log yet (a fresh install): nobody to name
+                lines = []
+            lines = [x for x in lines if '"queued"' in x or '"sliced and queued"' in x]
+            return self.send(200, queue_who(jobs, lines))
         if p in ("/api/health", "/api/costs", "/api/plan", "/api/spoolman"):   # read-only views built by tools/insights.py
             try:
                 return self.send(200, insight(p.rsplit("/", 1)[1]))
@@ -3261,7 +3490,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             req = {"preset": q.get("preset") or "lean", "colour": q.get("colour"), "queue": q.get("queue") == "1",
                    "upload": True, "allow_substitute": q.get("allow_substitute") == "1", "glue": q.get("glue") == "1",
                    "set": urllib.parse.parse_qs(urllib.parse.urlparse(p).query).get("set", [])}   # ?set=layer=0.08, filtered by SLICE_SETS
-            return self.send(*slice_upload(q.get("name", ""), data, req))
+            code, res = slice_upload(q.get("name", ""), data, req)
+            if code == 200:   # unlogged until 30 Nov, so the queue could not say who added an uploaded model
+                record("sliced" + (" and queued" if res.get("queued") else ""), f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            return self.send(code, res)
+        if p == "/api/reslice" and self.command == "POST":
+            try:
+                req = json.loads(self.body() or b"{}")
+                code, res = reslice(req) if isinstance(req, dict) else (400, {"error": "send a JSON object"})
+                if code == 200:
+                    record("sliced again for the loaded filament", f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                code, res = 500, {"error": str(e)}
+            return self.send(code, res)
         if p == "/api/slice" and self.command == "POST":
             try:
                 req = json.loads(self.body() or b"{}")

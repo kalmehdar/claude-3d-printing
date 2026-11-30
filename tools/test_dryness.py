@@ -21,4 +21,12 @@ assert w.damp_heads(meta, data, now=now) == [], "dried two days ago: fine"
 data["T0"]["dried"] = now - 8 * DAY
 assert "since it was dried" in w.damp_heads(meta, data, now=now)[0]
 assert w.damp_heads({"filament_type": "PETG", "filament_weight": [20.0]}, {}, now=now) == [], "no spool recorded: not judged"
+assert w.spool_mismatch("SUNLU PETG white", "PLA") == "PETG" and w.spool_mismatch("PETG", "PETG") == ""
+assert w.spool_mismatch("Generic PLA", "NONE") == "" and w.spool_mismatch("Nylon white", "PA") == "" and w.spool_mismatch("PA12", "NYLON") == ""
+assert w.spool_mismatch("Generic", "PLA") == "" and w.spool_mismatch("PLA+ white", "PLA") == "" and w.spool_mismatch("PA12", "PA12-CF") == ""
+n = w.spool_notes({"T0": {"spool": "SUNLU PETG white", "start_g": 1000, "used_g": 300, "since": now - 9 * DAY},
+                   "T1": {"spool": "PETG black", "start_g": 1000, "used_g": 0, "since": now - 9 * DAY},
+                   "T3": {"spool": "PLA", "start_g": 500, "used_g": 0, "since": now - DAY}}, ["PLA", "PETG", "PLA", "PLA"], now=now)
+assert "WRONG RECORD? it says PETG, the printer reports PLA" in n[0] and "about 700 g left" in n[0], n
+assert "open 9 days, limit 7" in n[1] and "(" not in n[2], n
 print("dryness checks passed")
