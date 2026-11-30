@@ -447,8 +447,11 @@ def t_spools(a):
     if head and a.get("grams"):   # a new (or part-used) spool put on a head
         sp = http("POST", "/api/spools", {"head": head, "spool": a.get("spool") or "", "grams": a["grams"]})
         return f'{head}: new spool {sp["spool"]}, counting from {sp["start_g"]:.0f} g.'
+    if any(a.get(k) not in (None, "") for k in ("head", "left", "spool", "grams")):   # half a request must not read as done
+        raise RuntimeError("to set a spool give head and left (weighed), or head, spool and grams (put on)")
     own = http("GET", "/api/spools")   # Workshop's own count (what each print really used)
-    lines = [f'{h} {v["spool"]}: about {max(0, v["start_g"] - v["used_g"]):.0f} g left' + (" - LOW" if v["start_g"] - v["used_g"] < own.get("low_g", 200) else "")
+    lines = [f'{h} {v.get("spool", "")}: about {max(0, v.get("start_g", 0) - v.get("used_g", 0)):.0f} g left'
+             + (" - LOW" if v.get("start_g", 0) - v.get("used_g", 0) < own.get("low_g", 200) else "")
              for h, v in sorted(own.get("heads", {}).items())]
     try:
         r = http("GET", "/api/spoolman")
@@ -456,7 +459,7 @@ def t_spools(a):
         r = {"spools": []}
     if not r.get("spools"):
         return "\n".join(lines) or (r.get("note") or "No spools recorded yet: put one on with head, spool and grams.")
-    return "\n".join(lines + [""] if lines else []) + "\n".join(f'{x["head"] or "#" + str(x["id"])}: {x["name"]}, {x["left_g"]} g left, {x["used_g"]} g used' + (" - REORDER" if x["low"] else "")
+    return "\n".join(["Workshop's count:", *lines, "", "Spoolman:"] if lines else ["Spoolman:"]) + "\n" + "\n".join(f'{x["head"] or "#" + str(x["id"])}: {x["name"]}, {x["left_g"]} g left, {x["used_g"]} g used' + (" - REORDER" if x["low"] else "")
                      for x in r["spools"])
 
 

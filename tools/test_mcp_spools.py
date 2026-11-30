@@ -24,4 +24,10 @@ assert out == "T0 SUNLU PETG white: about 496 g left\nT1 PLA black: about 150 g 
 assert printer_mcp.t_spools({"head": "t0", "left": 500}) == "T0 Snapmaker PLA: set to 500 g left."
 assert calls[-1] == ("POST", "/api/spools", {"head": "T0", "left": 500})
 assert printer_mcp.t_spools({"head": "T1", "spool": "Snapmaker PLA black", "grams": 1000}).startswith("T1: new spool Snapmaker PLA black, counting from 1000 g")
+for half in ({"head": "T1", "spool": "PLA red"}, {"left": 500}, {"head": "T1", "grams": 0}):
+    try:
+        printer_mcp.t_spools(half)
+        raise AssertionError(half)
+    except RuntimeError as e:
+        assert "to set a spool" in str(e)
 print("ok")
