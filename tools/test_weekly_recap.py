@@ -19,6 +19,7 @@ lines = workshop.week_lines(rows, now)
 assert lines[0] == "3 prints: 1 finished, 1 cancelled, 1 failed.", lines
 assert lines[1] == "2.5 h printing, about 45 g of filament.", lines
 assert lines[2] == "Khalid 2 · Mohamed 1", lines
+assert workshop.week_lines([dict(rows[0], who="")], now)[2] == "not via Workshop 1"
 assert lines[3] == "What went wrong: came off the bed (2).", lines
 assert workshop.week_lines(rows[3:], now) == []
 

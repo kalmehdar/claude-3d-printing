@@ -1993,7 +1993,7 @@ async function loadCosts() {
   $("#costCard").hidden = false;
   const table = (head, rows) => `<table class="ctable"><tr><th>${head}</th><th>Prints</th><th>Filament</th><th>Cost</th></tr>${rows.map(([k, v, who]) => `<tr><td>${esc(k)}${who ? `<br><small class="note">${esc(who)}</small>` : ""}</td><td>${v.prints}</td><td>${v.grams} g</td><td>£${v.cost.toFixed(2)}</td></tr>`).join("")}</table>`;
   $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v, Object.entries((c.month_people || {})[k] || {}).sort((a, b) => b[1].prints - a[1].prints).map(([w, x]) => `${w} ${x.prints}`).join(" · ")]))}</div><div>${table("Who started it", people)}</div></div>
-    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Someone" means the start was not logged with a name.</p>`;
+    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Not via Workshop" means it was started at the printer's screen or in Fluidd, so no name was logged.</p>`;
 }
 async function loadPlan() {
   let p; try { p = await api("/api/plan"); } catch (e) { return; }
