@@ -17,6 +17,8 @@ p.query = lambda *objs: {"print_stats": {"state": "paused", **state}, "pause_res
 p.hold = lambda s: {"can_resume": True, "why": "spaghetti", "waiting": ""}
 p.call = lambda path, method="GET", *a, **k: posted.append(path) or "ok"
 p.act = lambda path, method="POST", *a, **k: posted.append(path) or "ok"   # changes go through act() since 30 Nov
+os.environ.pop("WORKSHOP_URL", None)   # never the live Workshop from a test
+p.workshop_api = lambda *a, **k: (_ for _ in ()).throw(AssertionError("no Workshop in this test"))
 p.record = lambda *a, **k: None
 p.status = lambda: {"file": "a.gcode"}
 

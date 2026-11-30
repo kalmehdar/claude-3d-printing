@@ -4,7 +4,7 @@
     python printer.py snap [out.jpg]              the camera's current frame (look at it before every start)
     python printer.py files                       G-code on the printer, newest first
     python printer.py send part.gcode [--queue]   upload (and add to the job queue); never starts anything
-    python printer.py start part.gcode --bed-clear   start now; the flag says the bed was seen empty (camera or a person)
+    python printer.py start part.gcode --bed-clear   start now; the flag says a person said the bed is empty
     python printer.py queue [add FILE | remove ID | start --bed-clear | hold]
     python printer.py pause | resume [--person-checked] | cancel
     python printer.py speed [50-150]              the speed override (as on the screen), safe mid-print; no number shows it
@@ -127,7 +127,7 @@ def workshop_user():
 
 
 def act(path, method="POST", body=None, headers=None, timeout=15):
-    """A change to the printer (start, queue, pause, cancel, upload, G-code). With Workshop set it goes through Workshop's
+    """A change to the printer (start, queue, pause, cancel, upload). With Workshop set it goes through Workshop's
     guarded proxy, so it is logged under the Workshop user and meets the same checks as the page (Khalid, 30 Nov: a job
     queued from a laptop showed nobody's name). Only when Workshop cannot be reached at all does it go to the printer
     directly; a refusal or a lost answer stops here, so nothing is ever sent twice or around a check."""
@@ -137,13 +137,12 @@ def act(path, method="POST", body=None, headers=None, timeout=15):
                                      headers={"X-Workshop": "1", "X-Workshop-User": workshop_user(), **(headers or {})})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
-                return (json.loads(r.read() or b"{}") or {}).get("result")
+                d = json.loads(r.read() or b"{}") or {}
+            if d.get("warning"):   # e.g. a queue start whose job could not be taken off the queue
+                print("Workshop: " + d["warning"], file=sys.stderr)
+            return d.get("result")
         except urllib.error.HTTPError as e:
-            try:
-                why = json.loads(e.read()).get("error") or e.reason
-            except (ValueError, AttributeError):
-                why = e.reason
-            sys.exit(f"refused by Workshop: {why}")
+            sys.exit(f"refused by Workshop: {_why(e)}")
         except urllib.error.URLError as e:
             if not isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):
                 sys.exit(f"no answer from Workshop ({e.reason}): check `status` before trying again")
@@ -156,19 +155,34 @@ def act(path, method="POST", body=None, headers=None, timeout=15):
         return json.loads(r.read()).get("result")
 
 
-def workshop_api(path, body=None):
-    """POST to one of Workshop's own endpoints (/api/bed, /api/control), logged under the Workshop user."""
-    req = urllib.request.Request(WORKSHOP + path, data=json.dumps(body).encode() if body is not None else None, method="POST",
-                                 headers={"X-Workshop": "1", "X-Workshop-User": workshop_user(), "Content-Type": "application/json"})
+def _why(e):
+    """The reason in a refusal: Workshop's {"error": "..."} or Moonraker's {"error": {"message": ...}} passed through."""
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        err = json.loads(e.read()).get("error")
+    except (ValueError, AttributeError):
+        return e.reason
+    return (err.get("message") if isinstance(err, dict) else err) or e.reason
+
+
+def workshop_api(path, body=None, method="POST", timeout=150):
+    """One of Workshop's own endpoints (/api/bed, /api/control), logged under the Workshop user. Start, queue start and
+    resume never fall back to the printer: if Workshop can't be reached they stop (its bed and pause checks must run)."""
+    req = urllib.request.Request(WORKSHOP + path, data=json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"X-Workshop": "1", "X-Workshop-User": workshop_user(), "Content-Type": "application/json"})
+    try:   # resume waits up to 120 s on the printer inside Workshop
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
-        try:
-            why = json.loads(e.read()).get("error") or e.reason
-        except (ValueError, AttributeError):
-            why = e.reason
-        sys.exit(f"refused by Workshop: {why}")
+        sys.exit(f"refused by Workshop: {_why(e)}")
+    except OSError as e:
+        sys.exit(f"no answer from Workshop ({e}): check `status` before trying again; this never goes round Workshop")
+
+
+def bed_clear_on_workshop():
+    """The person said the bed is empty: tell Workshop, as its "I took it off" button does, only if it still thinks a part
+    is waiting (its bed check would refuse the start otherwise)."""
+    if workshop_api("/api/bed", method="GET", timeout=15).get("state") == "part waiting":
+        workshop_api("/api/bed")
 
 
 def fetch(path, tail=None, timeout=30):
@@ -885,14 +899,16 @@ def main():
             print(time.strftime("%Y-%m-%d %H:%M", time.localtime(f["modified"])), f'{f["size"] / 1e6:6.1f} MB', f["path"])
     elif c == "send":
         print("on the printer:", send(x[0], a.queue), "(queued)" if a.queue else "")
-        record("sent" + (" and queued" if a.queue else ""), os.path.basename(x[0]))
+        if not WORKSHOP:
+            record("sent" + (" and queued" if a.queue else ""), os.path.basename(x[0]))
     elif c == "start":
         need_clear()
         need_loaded(x[0])
-        if WORKSHOP:   # the person said the bed is empty: tell Workshop, as the page's button does, or its bed check refuses
-            workshop_api("/api/bed")
+        if WORKSHOP:
+            bed_clear_on_workshop()
         print(act("/printer/print/start?filename=" + urllib.parse.quote(x[0])))
-        record("started", x[0])
+        if not WORKSHOP:   # Workshop logs what goes through it
+            record("started", x[0])
     elif c == "queue":
         sub = x[0] if x else "list"
         if sub == "list":
@@ -912,7 +928,7 @@ def main():
             if jobs:
                 need_loaded(jobs[0]["filename"])
             if WORKSHOP:
-                workshop_api("/api/bed")
+                bed_clear_on_workshop()
             print(act("/server/job_queue/start"))
             act("/server/job_queue/pause")   # one job per bed check: hold the queue behind it
             print("started the next job; the queue is held again behind it")
@@ -937,7 +953,8 @@ def main():
             if waiting and not a.person_checked:
                 sys.exit("not resumed: Workshop's photo watch paused it. Look at the part, then: resume --person-checked")
         print(act(f"/printer/print/{c}"))
-        record({"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[c], status().get("file") or "")
+        if not WORKSHOP:
+            record({"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[c], status().get("file") or "")
     elif c == "speed":   # the screen's speed override (M220): safe mid-print, bounded so a typo can't wreck a job
         if not x:
             q = query("gcode_move")["gcode_move"]
