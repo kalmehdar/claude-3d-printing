@@ -2160,9 +2160,9 @@ function sampleLive(s) {
   for (const [k, f] of LIVE_KEYS) { const v = f(s); if (v == null || isNaN(v)) continue; (LIVE[k] = LIVE[k] || []).push(+v); if (LIVE[k].length > LIVE_MAX) LIVE[k].shift(); }
   if (tab !== "printer") return;
   const rows = Object.entries(LIVE).filter(([, a]) => a.length > 1);
-  if (!rows.length) return;
+  if (!rows.length) return;   // each line spans the full width over what it has (the note says how many minutes): a fixed 10-min axis left a 20 px stub on a phone
   $("#liveBox").innerHTML = rows.map(([k, a]) => { const lo = Math.min(...a), hi = Math.max(...a), span = hi - lo || 1;
-    const pts = a.map((v, i) => `${(i / (LIVE_MAX - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
+    const pts = a.map((v, i) => `${(i / (a.length - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
     return `<div class="spark"><span>${k}</span><svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--accent,#5e6ad2)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/></svg><b>${a.at(-1).toFixed(k.includes("°") ? 0 : 1)}</b></div>`; }).join("")
     + (mins => `<p class="note" style="margin:6px 0 0">${mins ? `The last ${mins} min` : "Since you opened this page"}; the lines fill while it stays open.</p>`)(Math.round(Math.min(...rows.map(([, a]) => a.length)) * 2.5 / 60));
 }
