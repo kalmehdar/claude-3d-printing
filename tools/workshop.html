@@ -168,6 +168,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 #planNote:empty{display:none}#planNote{margin:0 0 10px}
 .foot{font-size:12px;color:var(--faint);margin:10px 0 0}.chead .foot{margin:0}
 .hbad{color:var(--bad)}
+.buy{margin-top:10px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .slot .tip{font:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted;text-underline-offset:3px}
 .slot .dry{margin-left:6px;color:var(--dim)}.slot .hg.doubt{opacity:.45;text-decoration:line-through}.slot .dry.damp{color:var(--warn)}
 .ctrls input:not([type=checkbox]):not([type=range]),.ctrls select{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}   /* the Heat and console boxes had the browser's grey default */
@@ -410,7 +411,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
           <div class="card" id="lastCard" hidden><h2>Last print</h2><div id="lastBox"></div></div>
         </div>
         <div class="grid" style="align-content:start">
-          <div class="card"><div class="chead"><h2>Heads</h2><span class="temps" id="temps"></span></div><div class="slots" id="slots"></div></div>
+          <div class="card"><div class="chead"><h2>Heads</h2><span class="temps" id="temps"></span></div><div class="slots" id="slots"></div><div class="note buy" id="buyList" hidden></div></div>
           <div class="card"><h2>Up next</h2><div id="nextUp" class="note">Nothing queued.</div></div>
           <div class="card" id="partsCard" hidden><h2>Parts on the bed</h2>
             <img id="partsMap" alt="The bed from above with each part's outline" style="width:100%;max-width:320px;border-radius:8px;display:block;margin:0 auto 10px;background:#121316">
@@ -879,7 +880,7 @@ function render() {
   $("#lightBtn").setAttribute("aria-pressed", String(!!lit)); $("#lightBtn").textContent = lit ? "Light on" : "Light off";
   const pl = document.querySelector('[data-ctl="light"]'); pl.setAttribute("aria-pressed", String(!!lit)); pl.textContent = lit ? "Light on" : "Light off";   // it said only "Light", on or off
   heaterNames(tc);
-  renderBanner(); renderDetector();
+  renderBuy(); renderBanner(); renderDetector();
   // queue badge + next up
   const next = S.queue[0];
   const nm = next && (S.meta[next.filename] || {});
@@ -1003,6 +1004,15 @@ function weighSpool(i) {
   b.querySelector("#wSave").onclick = async () => { const left = scaleLeft(b, sp.spool);
     if (left === null) return toast("Enter the scale reading", true); if (left === undefined) return;
     try { await post("/api/spools", {head: "T" + i, left}); toast(`T${i}: ${left} g left`); closeSheet(); await loadSpools(); render(); } catch (e) { toast(e.message, true); } };
+}
+// spools worth ordering: under the low mark, by name and colour from the records; a list to copy, nothing is bought
+function renderBuy() {
+  const heads = (S.spools || {}).heads || {}, low = (S.spools || {}).low_g || 200, box = $("#buyList");
+  const rows = Object.entries(heads).filter(([, v]) => v.start_g - v.used_g < low).sort()
+    .map(([h, v]) => ({h, name: v.spool, left: Math.max(0, Math.round(v.start_g - v.used_g))}));
+  const html = rows.length ? `<span><b>Worth ordering:</b> ${rows.map(r => `${esc(r.name)} (${r.h}, about ${r.left} g left)`).join("; ")}.</span><button class="btn sm ghost" id="buyCopy">Copy list</button>` : "";
+  box.hidden = !rows.length; if (box._html !== html) { box.innerHTML = html; box._html = html; }
+  if (rows.length) $("#buyCopy").onclick = async () => { try { await navigator.clipboard.writeText(rows.map(r => r.name).join("\n")); toast("Copied"); } catch (e) { toast("Couldn't copy: " + rows.map(r => r.name).join(", "), true); } };
 }
 async function newSpool(i) {
   const tc = (S.status || {}).print_task_config || {};
