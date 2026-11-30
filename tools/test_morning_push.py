@@ -29,8 +29,16 @@ workshop._get = lambda *a, **k: {"queued_jobs": []}
 seven = calendar.timegm((2026, 11, 30, 7, 59, 0))
 assert workshop.morning_summary(seven) is None and not pushed            # before 08:00
 assert workshop.morning_summary(seven + 120) and len(pushed) == 1         # 08:01
-assert 42 in workshop._bed_told                                           # no separate bed reminder on top
+assert workshop.morning_sent()[1] == 42                                   # remembered on disk: no separate bed reminder, even after a restart
+told = []
+printer.push = lambda *a, **k: told.append(a) or pushed.append(a)
+workshop.bed_nudge = lambda *a, **k: "would remind"
+workshop.warn_bed_waiting()
+assert not told, told
+printer.push = lambda *a, **k: pushed.append(a)
 assert workshop.morning_summary(seven + 3600) is None and len(pushed) == 1  # once a day, the file remembers across a restart
+workshop.maintenance = lambda *a, **k: (_ for _ in ()).throw(OSError("printer slow"))   # the summary still goes out
+workshop.spools = lambda *a, **k: {"T0": {"spool": "PLA", "start_g": 100}}              # no used_g: no crash
 summer = calendar.timegm((2026, 7, 1, 7, 1, 0))                            # 08:01 in London (BST), 07:01 UTC
 assert workshop.morning_summary(summer) and len(pushed) == 2
 print("ok")

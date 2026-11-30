@@ -392,7 +392,10 @@ def bed_nudge(b, now, told=_bed_told, hours=BED_NUDGE_H):
 
 def warn_bed_waiting():
     import printer
-    text = bed_nudge(bed(), time.time())
+    b = bed()
+    if b.get("t") and morning_sent()[1] == b.get("t"):   # the morning summary already said this part is on the bed
+        return
+    text = bed_nudge(b, time.time())
     if text:
         record("reminded: part still on the bed", who="Workshop")
         printer.push("Part still on the bed", text, "info", click=CFG.get("url"))
@@ -401,8 +404,9 @@ def warn_bed_waiting():
 MORNING = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "morning.txt")   # the date it last went out (a restart must not send it twice)
 
 
-def morning_lines(b, maint, heads, queue, low_g=200):   # 200 g: LOW_G, defined further down
+def morning_lines(b, maint, heads, queue, low_g=None):
     """What needs a person this morning, one line each; empty when nothing does (then no push at all)."""
+    low_g = LOW_G if low_g is None else low_g
     out = []
     if b.get("state") == "part waiting":
         name = re.sub(r"\.gcode$", "", b.get("file") or "A print")
@@ -410,13 +414,22 @@ def morning_lines(b, maint, heads, queue, low_g=200):   # 200 g: LOW_G, defined 
     due = [m["what"].split(":")[0] for m in maint if m.get("due")]
     if due:
         out.append("Maintenance due: " + "; ".join(due) + ".")
-    low = [f'{h} {v["spool"]} about {max(0, v["start_g"] - v["used_g"]):.0f} g' for h, v in sorted(heads.items())
-           if v["start_g"] - v["used_g"] < low_g]
+    low = [f'{h} {v.get("spool", "")} about {max(0, v.get("start_g", 0) - v.get("used_g", 0)):.0f} g' for h, v in sorted(heads.items())
+           if v.get("start_g", 0) - v.get("used_g", 0) < low_g]
     if low:
         out.append("Running low: " + "; ".join(low) + ".")
     if queue:
         out.append(f'{len(queue)} job{"s" if len(queue) > 1 else ""} waiting in the queue: {queue[0]["filename"]}' + (" and more." if len(queue) > 1 else "."))
     return out
+
+
+def morning_sent():
+    """(date, bed record time) of the last morning summary, from MORNING."""
+    try:
+        parts = open(MORNING, encoding="utf-8").read().split()
+        return parts[0], float(parts[1]) if len(parts) > 1 else 0.0
+    except (OSError, ValueError, IndexError):
+        return "", 0.0
 
 
 def morning_summary(now=None):
@@ -425,25 +438,25 @@ def morning_summary(now=None):
     now = time.time() if now is None else now
     home = london_time(now)
     today = home.date().isoformat()
-    try:
-        last = open(MORNING, encoding="utf-8").read().strip()
-    except OSError:
-        last = ""
-    if home.hour < 8 or last == today:
+    if home.hour < 8 or morning_sent()[0] == today:
         return None
+    b = bed()
+    # the date goes down before the push (a failing push must not repeat every pass), with the bed record it mentioned,
+    # so the 2-hour bed reminder stays quiet about that part even after a restart
     os.makedirs(os.path.dirname(MORNING), exist_ok=True)
     with open(MORNING, "w", encoding="utf-8") as f:
-        f.write(today)
-    b = bed()
+        f.write(f'{today} {(b.get("t") or 0) if b.get("state") == "part waiting" else 0}')
     try:
         queue = _get("/server/job_queue/status", timeout=10).get("queued_jobs") or []
     except (OSError, ValueError, KeyError):
         queue = []
-    lines = morning_lines(b, maintenance(), spools(), queue)
+    try:   # a slow printer must not cost the whole day's summary
+        maint = maintenance()
+    except (OSError, ValueError, KeyError):
+        maint = []
+    lines = morning_lines(b, maint, spools(), queue)
     if not lines:
         return None
-    if b.get("state") == "part waiting":
-        _bed_told.add(b.get("t") or 0)   # the summary said it: no separate bed reminder on top
     record("morning summary: " + " ".join(lines), who="Workshop")
     printer.push("Workshop this morning", "\n".join(lines), "info", click=CFG.get("url"))
     return lines
