@@ -1090,7 +1090,8 @@ function bedCheck(filename, viaQueue) {
   btn.onclick = async () => {
     btn.disabled = true;
     try {
-      if (viaQueue) await post(M("/server/job_queue/start?expect=" + enc(file || "")));   // the server refuses if the queue's first job changed since this sheet opened else await post(M("/printer/print/start?filename=" + enc(filename)));
+      // a queue start names the job this sheet checked: the server refuses if the queue's first job changed since
+      if (viaQueue) await post(M("/server/job_queue/start?expect=" + enc(file || ""))); else await post(M("/printer/print/start?filename=" + enc(filename)));
       toast(viaQueue ? "Queue started" : "Print started"); closeSheet(); go("now"); poll();
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   };

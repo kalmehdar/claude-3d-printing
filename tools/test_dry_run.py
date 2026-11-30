@@ -50,3 +50,52 @@ assert printer.heads_not_loaded("part.gcode") == ["T1 not loaded into the head (
 assert printer.heads_not_loaded("dry-box-lid.gcode") == ["T1 not loaded into the head (unloaded)"]   # a print named dry-
 assert printer.heads_not_loaded("home-only.gcode") == ["T0 not loaded into the head (unloaded)"]     # homing is not a drying run
 print("ok")
+
+# the /api/dry route: never writes over a file, reuses only Workshop's exact run, else writes a -workshop copy
+import io  # noqa: E402
+import json  # noqa: E402
+uploads, state = [], {"files": {}, "queue": "paused"}
+
+
+def moonraker(method, path, body=None, headers=None, timeout=30):
+    if path == "/server/job_queue/status":
+        return io.BytesIO(json.dumps({"result": {"queue_state": state["queue"]}}).encode())
+    if path.startswith("/server/files/list"):
+        return io.BytesIO(json.dumps({"result": [{"path": p} for p in state["files"]]}).encode())
+    return io.BytesIO(state["files"][path.rsplit("/", 1)[1]].encode())
+
+
+workshop.moonraker, workshop.record = moonraker, lambda *a, **k: None
+workshop.upload_gcode = lambda path, n: uploads.append((n, open(path, encoding="utf-8").read()))
+H = next(v for v in vars(workshop).values() if isinstance(v, type) and hasattr(v, "guard"))
+h = H.__new__(H)
+h.command, h.path, h.headers = "POST", "/api/dry", {"X-Workshop-User": "Khalid"}
+h.allowed = lambda: True
+h.body = lambda: json.dumps({"material": "PETG", "hours": 6}).encode()
+sent = []
+h.send = lambda code, body=None, *a: sent.append((code, body))
+
+
+def dry(files, queue="paused"):
+    state.update(files=files, queue=queue)
+    uploads.clear()
+    sent.clear()
+    h.route()
+    return sent[-1]
+
+
+assert dry({}) == (200, {"file": name, "made": True}) and uploads == [(name, text)]
+assert dry({name: text}) == (200, {"file": name, "made": False}) and not uploads                 # Workshop's own: reused
+hand = "M140 S65\r\nM190 S65\r\nG4 P30000\r\nM140 S0\r\n"
+copy = name.replace(".gcode", "-workshop.gcode")
+assert dry({name: hand}) == (200, {"file": copy, "made": True}) and uploads[0][0] == copy          # Khalid's hand-made one is left alone
+assert dry({name: text.replace("M190 S65", "M190 S100")}) == (200, {"file": copy, "made": True})   # a hotter look-alike is not reused
+assert dry({name: hand, copy: text}) == (200, {"file": copy, "made": False}) and not uploads
+assert dry({name: hand, copy: hand})[0] == 409 and not uploads
+assert dry({}, queue="ready")[0] == 409 and not uploads
+
+# the page: Start print really posts (a comment once swallowed the else branch, #106 review)
+page = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read()
+start = next(x for x in page.splitlines() if "/printer/print/start?filename=" in x and "if (viaQueue)" in x)
+assert "//" not in start.split("/printer/print/start?filename=")[0].split("if (viaQueue)")[1], start
+print("ok route")

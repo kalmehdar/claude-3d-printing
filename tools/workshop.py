@@ -3532,20 +3532,27 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 name, text = dry_gcode(r.get("material"), r.get("hours"))
             except (ValueError, TypeError, AttributeError) as e:
                 return self.send(400, {"error": str(e)})
-            import printer
             try:
                 with _dry_lock:   # two taps at once make one file
                     with moonraker("GET", "/server/job_queue/status", timeout=5) as f:
                         if json.load(f)["result"]["queue_state"] in ("ready", "loading"):
                             return self.send(409, {"error": "the queue is running; hold it first, then add"})
                     with moonraker("GET", "/server/files/list?root=gcodes", timeout=10) as f:
-                        there = any(x.get("path") == name for x in json.load(f)["result"])
-                    if there:   # never over a file of the same name (it may be the one running now), and only reuse one
-                        # that really only heats the bed: anyone can upload a file called dry-pla-55c-4h through Files
-                        with moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(name), timeout=60) as f:
-                            if not printer.only_heats_bed(f.read().decode(errors="replace")):
-                                return self.send(409, {"error": f"{name} on the printer does more than heat the bed: rename or delete it, then try again"})
+                        files = {x.get("path") for x in json.load(f)["result"]}
+                    there = False
+                    for cand in (name, name.replace(".gcode", "-workshop.gcode")):
+                        # never write over a file (it may be the one running now), and reuse one only if it is byte for byte
+                        # this run: anyone can upload a dry-pla-55c-4h through Files, and Khalid's hand-made ones differ
+                        if cand not in files:
+                            name, there = cand, False
+                            break
+                        with moonraker("GET", "/server/files/gcodes/" + urllib.parse.quote(cand), timeout=60) as f:
+                            if f.read().decode(errors="replace").replace("\r\n", "\n") == text:
+                                name, there = cand, True
+                                break
                     else:
+                        return self.send(409, {"error": f"{name} and its -workshop copy on the printer are not Workshop's drying run: rename or delete one, then try again"})
+                    if not there:
                         import tempfile
                         with tempfile.TemporaryDirectory() as d:
                             path = os.path.join(d, name)
