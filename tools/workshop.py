@@ -497,6 +497,68 @@ def needs_now(b):
     return morning_lines(b, maint, heads, queue)
 
 
+REMIND = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "remind.json")   # [{job_id, file, at, who}]
+
+
+def reminders(data=None):
+    """Start reminders for queued jobs; data saves. A reminder never starts anything: it moves the job to the front
+    and tells the phones it is ready, so a person checks the bed and presses Start (Khalid, 30 Nov: "push, then one tap")."""
+    if data is not None:
+        os.makedirs(os.path.dirname(REMIND), exist_ok=True)
+        with open(REMIND + ".part", "w", encoding="utf-8") as f:
+            json.dump(data, f)
+        os.replace(REMIND + ".part", REMIND)
+        return data
+    try:
+        d = json.load(open(REMIND, encoding="utf-8"))
+        return d if isinstance(d, list) else []
+    except (OSError, ValueError):
+        return []
+
+
+_remind_lock = __import__("threading").Lock()   # the page and the watcher both change remind.json
+
+
+def due_reminders(rows, now, busy, queued_ids):
+    """(fire, keep): at most one reminder (the earliest due) whose job is still queued, while the printer and its queue
+    are free; ones for jobs that left the queue are dropped; the rest wait."""
+    live = [x for x in rows if x.get("job_id") in queued_ids]
+    due = sorted((x for x in live if x.get("at", 0) <= now), key=lambda x: x.get("at", 0))
+    fire = due[:1] if due and not busy else []
+    return fire, [x for x in live if x not in fire]
+
+
+def fire_reminders(now=None):
+    import printer
+    now = time.time() if now is None else now
+    rows = reminders()
+    if not rows or min(x.get("at", 0) for x in rows) > now:   # nothing due: no printer calls
+        return []
+    st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"].get("state")
+    q = _get("/server/job_queue/status", timeout=5)
+    queued = q.get("queued_jobs") or []
+    busy = st in ("printing", "paused") or q.get("queue_state") in ("ready", "loading")   # a running queue picks its own next job
+    with _remind_lock:   # re-read: the page may have added or cancelled one meanwhile
+        fire, _ = due_reminders(reminders(), now, busy, {j.get("job_id") for j in queued})
+        if not fire:
+            reminders([x for x in reminders() if x.get("job_id") in {j.get("job_id") for j in queued}])
+            return []
+        x = fire[0]
+        try:   # to the front, so Start queue starts this one; it never starts here
+            with moonraker("POST", "/server/job_queue/jump?job_id=" + urllib.parse.quote(x["job_id"]), timeout=10) as r:
+                r.read()
+        except OSError as e:   # keep it and try again next pass: an alert for the wrong job is worse than a late one
+            print("reminder jump failed:", e, flush=True)
+            return []
+        reminders([y for y in reminders() if y.get("job_id") != x["job_id"] and y.get("job_id") in {j.get("job_id") for j in queued}])   # saved before the alert: a restart now means no alert, never two
+    file = next((j.get("filename") for j in queued if j.get("job_id") == x["job_id"]), "") or x.get("file") or ""
+    name = re.sub(r"\.gcode$", "", file or "A job")
+    record("reminded: ready to start", file, who="Workshop")
+    printer.push(f"{name} is ready to start", f"Asked for by {x.get('who') or 'someone'}. Check the bed is empty, then press Start queue in Workshop.",
+                 "info", click=(CFG.get("url") or "").rstrip("/") + "/#queue" if CFG.get("url") else None)
+    return [x]
+
+
 def morning_sent():
     """(date, bed record time) of the last morning summary, from MORNING."""
     try:
@@ -600,6 +662,10 @@ def watch_alerts():
                 morning_summary()
             except Exception as e:
                 print("morning summary failed:", e, flush=True)
+            try:   # start reminders: never a start, only the queue order and a push
+                fire_reminders()
+            except Exception as e:
+                print("start reminders failed:", e, flush=True)
             if s["state"] not in ("printing", "paused"):
                 try:   # its own guard: a fault here must not skip the photos and alerts below
                     warn_bed_waiting()
@@ -3196,6 +3262,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 plate(name, who=actor(self))
                 record(f"put the {name} plate on", "", who=actor(self))
             return self.send(200, plate())
+        if urllib.parse.urlparse(p).path == "/api/remind":   # GET the reminders; POST {job_id, file, at}; DELETE ?job_id= removes one
+            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+            if self.command == "POST":
+                try:
+                    r = json.loads(self.body() or b"{}")
+                    at = float(r["at"])
+                    if not (time.time() - 60 < at < time.time() + 7 * 86400):
+                        raise ValueError("pick a time in the next 7 days")
+                    job = str(r["job_id"])[:40]
+                    with _remind_lock:
+                        rows = reminders([x for x in reminders() if x.get("job_id") != job] + [{"job_id": job, "file": str(r.get("file") or "")[:200], "at": at, "who": actor(self)}])
+                except (KeyError, ValueError, TypeError) as e:
+                    return self.send(400, {"error": str(e)})
+                record(f"asked for a start reminder at {london_time(at).strftime('%H:%M')}", r.get("file") or "", who=actor(self))
+                return self.send(200, rows)
+            if self.command == "DELETE":
+                job = (q.get("job_id") or [""])[0]
+                if not job:
+                    return self.send(400, {"error": "job_id is missing"})
+                with _remind_lock:
+                    rows = reminders([x for x in reminders() if x.get("job_id") != job])
+                record("cancelled a start reminder", job, who=actor(self))
+                return self.send(200, rows)
+            return self.send(200, reminders())
         if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
             try:
                 return self.send(200, needs_now(bed()))
