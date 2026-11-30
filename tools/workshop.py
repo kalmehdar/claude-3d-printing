@@ -1327,6 +1327,12 @@ def print_doctor(file, reason, photos=8, now=False):
     import printer
     if not api_key() or not file:
         return None
+    try:   # what people said went wrong the last times this file stopped: a pattern the photos alone can't show
+        said = past_reasons(file)
+        if said:
+            reason += "; earlier stops of this same file, as people described them: " + ", ".join(f"{w} ({n}x)" for w, n in said.most_common())
+    except Exception:
+        pass
     shots = []
     last = last_layer_photo(file)
     if last:
@@ -1992,6 +1998,12 @@ def fail_why(job_id=None, why=None, who="", now=None):
 
 RESULT = {"completed": "done", "cancelled": "cancelled", "in_progress": "printing", "error": "error",
           "klippy_shutdown": "error", "klippy_disconnect": "error", "interrupted": "error"}
+
+
+def past_reasons(file, rows=None):
+    """Counter of the reasons people gave for stopped prints of this file, from the recent history."""
+    rows = history(100) if rows is None else rows
+    return collections.Counter(r["why"] for r in rows if r.get("file") == file and r.get("why"))
 
 
 def history(limit=30, jobs=None, photos=None, who=None, whys=None):

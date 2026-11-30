@@ -1621,6 +1621,8 @@ async function loadHistory() {
     const [h, tot, rich] = await Promise.all([api(M("/server/history/list?limit=60&order=desc")), api(M("/server/history/totals")).catch(() => null),
       api("/api/history?limit=60").catch(() => [])]);   // result, grams per head, who started it, the gallery photo (an older Workshop: none)
     const R = Object.fromEntries((rich || []).map(r => [r.id, r]));
+    const REP = {}; (rich || []).forEach(r => { if (r.why) { const f = REP[r.file] = REP[r.file] || {}; f[r.why] = (f[r.why] || 0) + 1; } });   // reasons per file
+    const keeps = f => Object.entries(REP[f] || {}).filter(([, n]) => n > 1).map(([w, n]) => `${w} ${n} times. ${WHY_FIX[w] || ""}`).join(" ");
     const t = tot?.job_totals || {};
     const month = h.jobs.filter(j => new Date(j.start_time * 1000).getMonth() === new Date().getMonth() && j.status === "completed").length;
     $("#hStats").innerHTML = [["Prints finished", t.total_jobs ?? "-"], ["This month", month], ["Hours printing", t.total_print_time ? (t.total_print_time / 3600).toFixed(1) : "-"], ["Filament used", t.total_filament_used ? (t.total_filament_used / 1000).toFixed(0) + " m" : "-"]]
@@ -1644,7 +1646,7 @@ async function loadHistory() {
           ["Overall", j.status === "in_progress" ? "" : hm(j.total_duration)], ["Slicer said", j.metadata?.estimated_time ? hm(j.metadata.estimated_time) : ""],
           ["Filament", (j.filament_used / 1000).toFixed(1) + " m" + (histCost(j) ? " · " + histCost(j) : "")],
           ["Grams per head", gs.length ? esc(gs.map(([k, g]) => `${k} ${g} g`).join(", ")) + (j.status !== "completed" ? " (estimated for a stopped print)" : "") : ""],
-          ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
+          ["Keeps stopping", esc(keeps(j.filename))], ["Against slicer", a ? `filament ${Math.round(a.filament * 100)}%` : ""], ["Material", esc(mats(j.metadata?.filament_type))],
           ["Layer height", j.metadata?.layer_height ? j.metadata.layer_height + " mm" : ""], ["Photos", photos ? "yes" : ""]]),
         acts: (why ? `<button class="btn sm${r.why ? " ghost" : ""}" data-why="${esc(j.job_id)}" data-file="${esc(j.filename)}">${r.why ? "Change reason" : "What went wrong?"}</button>` : "") + (photos ? `<button class="btn sm ghost" data-photos="${esc(runKey(j))}">Photos</button>` : "") + (j.exists !== false ? `<button class="btn sm" data-again="${esc(j.filename)}" title="Puts it in the queue; starting still asks for an empty bed">Queue again</button>` : "")}); }).join("")
       + (h.jobs.length > HIST_FIRST ? `<button class="btn sm ghost" id="histMore" style="margin-top:8px">${histAll ? "Show fewer" : `Show all (${h.jobs.length})`}</button>` : "")
@@ -1724,6 +1726,12 @@ $("#hList").addEventListener("click", e => { const p = e.target.closest("[data-p
   const w = e.target.closest("[data-why]"); if (w) return whySheet(w.dataset.why, w.dataset.file);
   const b = e.target.closest("[data-again]"); if (b) addToQueue(b.dataset.again); });
 // one tap on what went wrong with a stopped print, so History and Claude can see patterns (Khalid, 30 Nov)
+const WHY_FIX = {"came off the bed": "Wash the plate with soap and water, add a brim, and use glue stick for PETG on the smooth plate.",
+  "spaghetti": "Usually it came loose first: same fixes as coming off the bed, and check the first layer.",
+  "stringing or blobs": "Dry the filament, and try a little more retraction or a lower nozzle temperature.",
+  "layer shift": "Check nothing on the bed or the gantry is catching, and try a slower outer wall speed.",
+  "not extruding or clogged": "Check the spool turns freely and the filament is dry; a cold pull can clear the nozzle.",
+  "wrong filament or colour": "Check the heads before starting: each head card shows what is loaded."};
 const WHY_REASONS = ["came off the bed", "spaghetti", "stringing or blobs", "layer shift", "not extruding or clogged", "wrong filament or colour", "cancelled on purpose", "something else"];
 function whySheet(jobId, file) {
   const b = openSheet("What went wrong?", `<p class="note">${esc(file.replace(/\.gcode$/i, ""))}</p><div class="actions" style="flex-wrap:wrap">${WHY_REASONS.map(w => `<button class="btn" data-pick="${esc(w)}">${esc(w[0].toUpperCase() + w.slice(1))}</button>`).join("")}</div>`);
