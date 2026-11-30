@@ -1159,7 +1159,7 @@ function renderFiles() {
     const row = (f, i, grouped) => { const m = S.meta[f.path] || {}, d = dayLabel(f.modified), c = cost(m.filament_weight_total, m.filament_type);
       const head = grouped && d !== last ? ghead("", d, list.filter(x => dayLabel(x.modified) === d).length) : ""; if (grouped) last = d;
       const icon = f.path === now ? "progress" : queued.has(f.path) ? "waiting" : "file";   // every file had the dashed "waiting" circle
-      const acts = `${fileActs(f.path)}`, fh = fileHeads(m);
+      const acts = `${!grouped && modelOf(f.path) ? `<button class="btn sm primary" data-reslice="${esc(f.path)}">Slice again with what's loaded</button>` : ""}${fileActs(f.path)}`, fh = fileHeads(m);
       const state = f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "";
       return head + issue({icon, id: (grouped ? "F-" : "N-") + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
         detail: [state ? esc(state) : "", fh.need.length ? `<span class="hneed">${esc(fh.need.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
@@ -1177,7 +1177,7 @@ function renderFiles() {
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
       <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).need.length ? `<div class="s hneed">${esc(fileHeads(m).need.join("; "))}</div>` : ""}
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
-      <div class="acts">${fileActs(f.path)}</div>
+      <div class="acts">${other.includes(f) && modelOf(f.path) ? `<button class="btn sm primary" data-reslice="${esc(f.path)}">Slice again with what's loaded</button>` : ""}${fileActs(f.path)}</div>
     </div></div>`; };
   box.innerHTML = all.length ? shown.map(card).join("") + more + fold(`<div class="cards">${other.map(card).join("")}</div>`) : none;
 }
@@ -1191,10 +1191,30 @@ $("#fCards").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.id === "fRetry") return loadFiles();
   if (b.dataset.prev) previewGcode(b.dataset.prev);
+  if (b.dataset.reslice) resliceFile(b.dataset.reslice);
   if (b.dataset.q) addToQueue(b.dataset.q);
   if (b.dataset.print) { const st = S.status?.print_stats.state; if (st === "printing" || st === "paused") return toast("A print is running. Queue it instead.", true); bedCheck(b.dataset.print); }
   if (b.dataset.del) confirmSheet("Delete " + b.dataset.del + "?", "It is removed from the printer's storage.", "Delete", async () => { await api(M("/server/files/gcodes/" + b.dataset.del.split("/").map(enc).join("/")), {method: "DELETE"}); toast("Deleted"); loadFiles(); });
 });
+// a file sliced from a model sent from the page ("<model>-<preset>.gcode") whose model the Workshop computer kept
+function modelOf(path) {
+  const stem = path.replace(/\.gcode$/i, ""), models = (S.info && S.info.models) || [];
+  for (const p of Object.keys((S.info && S.info.presets) || {}).sort((a, b) => b.length - a.length))
+    if (stem.endsWith("-" + p) && stem.length > p.length + 1 && models.includes(stem.slice(0, -p.length - 1))) return stem.slice(0, -p.length - 1);
+  return "";
+}
+async function resliceFile(path, allow) {   // same model and preset, the filament loaded now; the new file replaces the old one
+  const m = S.meta[path] || {}, w = m.filament_weights || m.filament_weight || [], cols = m.filament_colors || String(m.filament_colour || "").split(";");
+  const colour = String(cols[Math.max(0, w.findIndex(g => g > 0))] || "#888888");
+  closeSheet(); toast("Slicing " + path.replace(/\.gcode$/i, "") + " again. This takes a minute or two...");
+  try {
+    const r = await post("/api/reslice", {file: path, colour, allow_substitute: !!allow});
+    toast(`Ready with what's loaded: ${r.time}, ${r.total_g} g`); delete S.meta[r.file]; loadFiles();
+  } catch (e) {
+    if (/Not loaded on any head/.test(e.message)) confirmSheet("No head holds that colour", e.message + " Slice it with the nearest loaded colour instead?", "Slice anyway", () => resliceFile(path, true));
+    else toast(e.message, true);
+  }
+}
 async function uploadFiles(files) {
   const models = [...files].filter(f => /\.(stl|3mf)$/i.test(f.name));
   if (models.length) sliceModel(models[0]);
@@ -2026,7 +2046,7 @@ function sampleLive(s) {
 setInterval(() => { if (!document.hidden && tab === "printer" && $("#conCard").open) loadConsole(); }, 3000);
 
 /* ---------- start ---------- */
-api("/api/info").then(i => { S.info = i;
+api("/api/info").then(i => { S.info = i; if (tab === "files" && S.files) renderFiles();   // the re-slice buttons need the kept models
   if (location.protocol === "https:") for (const k of ["live_camera", "printer_screen"])   // behind Caddy: the same https name serves /webcam and /screen
     if (i[k] && i[k].startsWith("http:")) { const u = new URL(i[k]); i[k] = u.pathname + u.search; }
   if (location.protocol === "https:" && i.live_relay) i.live_camera = i.live_relay;   // the relay serves many viewers; the printer itself serves one

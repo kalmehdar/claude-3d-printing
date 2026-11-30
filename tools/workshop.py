@@ -155,6 +155,36 @@ def slice_upload(name, data, req):
     return slice_parts(d, [(stem, path, "#" + str(colour).lstrip("#"))], req)
 
 
+def reslice_source(file, presets, uploads=None):
+    """(model path, design id, preset) for a G-code file made from a model sent from the page ("<name>-<preset>.gcode"
+    from uploads/<name>.stl or .3mf), else None: what lets an old PETG job be sliced again for what is loaded now."""
+    uploads = uploads or UPLOADS
+    stem = re.sub(r"\.gcode$", "", os.path.basename(file or ""), flags=re.I)
+    for preset in sorted(presets, key=len, reverse=True):   # "fine-text" before "fine"
+        if stem.endswith("-" + preset) and len(stem) > len(preset) + 1:
+            base = stem[:-len(preset) - 1]
+            for ext in (".3mf", ".stl"):
+                path = os.path.join(uploads, base + ext)
+                if os.path.isfile(path):
+                    return path, base, preset
+    return None
+
+
+def reslice(req):
+    """Slice a file's model again with the filament loaded now; the new G-code replaces the old one of the same name."""
+    import orca
+    src = reslice_source(str(req.get("file") or ""), getattr(orca, "PRESETS", {}))
+    if not src:
+        return 404, {"error": "This file's model is not on the Workshop computer, so it can't be sliced again here."}
+    path, base, preset = src
+    colour = req.get("colour") or "#888888"
+    if not re.fullmatch(r"#?[0-9A-Fa-f]{6}", str(colour)):
+        return 400, {"error": "colour is a hex code like #1c1c1c"}
+    sub = {"preset": preset, "upload": True, "queue": False, "allow_substitute": req.get("allow_substitute") is True,
+           "glue": req.get("glue") is True, "set": []}
+    return slice_parts({"id": base, "name": base}, [(base, path, "#" + str(colour).lstrip("#"))], sub)
+
+
 def pale(colour):
     """White, cream, light grey: the colours a short prime stains."""
     import make_3mf
@@ -2898,7 +2928,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             conf = printer_conf()
             push = (f'{conf.get("ntfy_server", "https://ntfy.sh").rstrip("/")}/{conf["ntfy_topic"]}' if conf.get("ntfy_topic") else None)
             return self.send(200, {"printer": CFG["printer"], "profile": CFG["profile"], "slicer": slicer, "live_camera": live, "live_relay": CFG.get("live_relay"), "printer_screen": screen, "push": push, "boot": BOOT,
-                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register"))})
+                                   "presets": getattr(orca, "PRESET_WORDS", {}), "prices": filament_prices(CFG.get("register")),
+                                   "models": sorted({os.path.splitext(n)[0] for n in (os.listdir(UPLOADS) if os.path.isdir(UPLOADS) else []) if n.lower().endswith((".stl", ".3mf"))})})
         m = re.fullmatch(r"/gallery-photo/([\w-]+\.jpg)", p)
         if m:
             f = os.path.join(GALLERY, m.group(1))
@@ -3241,6 +3272,15 @@ class Handler(http.server.BaseHTTPRequestHandler):
                    "upload": True, "allow_substitute": q.get("allow_substitute") == "1", "glue": q.get("glue") == "1",
                    "set": urllib.parse.parse_qs(urllib.parse.urlparse(p).query).get("set", [])}   # ?set=layer=0.08, filtered by SLICE_SETS
             return self.send(*slice_upload(q.get("name", ""), data, req))
+        if p == "/api/reslice" and self.command == "POST":
+            try:
+                req = json.loads(self.body() or b"{}")
+                code, res = reslice(req) if isinstance(req, dict) else (400, {"error": "send a JSON object"})
+                if code == 200:
+                    record("sliced again for the loaded filament", f'{res["file"]}: {res["time"]}, {res["total_g"]} g', who=actor(self))
+            except (OSError, ValueError, TypeError, AttributeError) as e:
+                code, res = 500, {"error": str(e)}
+            return self.send(code, res)
         if p == "/api/slice" and self.command == "POST":
             try:
                 req = json.loads(self.body() or b"{}")
