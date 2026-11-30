@@ -388,6 +388,8 @@ def t_queue(a):
         mr("DELETE", "/server/job_queue/job?job_ids=" + q(a["job_id"]))
         return "Removed."
     if act == "first":   # by job id, so a list read a minute ago cannot drop or repeat jobs
+        if not a.get("job_id"):
+            raise RuntimeError("first needs a job_id from the list")
         mr("POST", "/server/job_queue/jump?job_id=" + q(a["job_id"]))
         return "Moved to the front: it prints next."
     if act == "hold":
