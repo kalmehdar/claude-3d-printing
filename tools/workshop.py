@@ -1917,11 +1917,36 @@ def starter_lookup():
     return who
 
 
+WHY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "fail-why.json")   # {job_id: {why, who, t}}
+WHY_REASONS = ("came off the bed", "spaghetti", "stringing or blobs", "layer shift", "not extruding or clogged",
+               "wrong filament or colour", "cancelled on purpose", "something else")
+_why_lock = _threading.Lock()
+
+
+def fail_why(job_id=None, why=None, who="", now=None):
+    """What went wrong with a stopped print, as a person said it (Khalid, 30 Nov). With job_id and why, saves it."""
+    try:
+        d = json.load(open(WHY, encoding="utf-8"))
+        d = d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        d = {}
+    if job_id is None:
+        return d
+    if why not in WHY_REASONS:
+        raise ValueError("why is one of: " + ", ".join(WHY_REASONS))
+    with _why_lock:
+        d = fail_why()
+        d[str(job_id)[:40]] = {"why": why, "who": who, "t": time.time() if now is None else now}
+        os.makedirs(os.path.dirname(WHY), exist_ok=True)
+        write_atomic(WHY, json.dumps(d))
+    return d
+
+
 RESULT = {"completed": "done", "cancelled": "cancelled", "in_progress": "printing", "error": "error",
           "klippy_shutdown": "error", "klippy_disconnect": "error", "interrupted": "error"}
 
 
-def history(limit=30, jobs=None, photos=None, who=None):
+def history(limit=30, jobs=None, photos=None, who=None, whys=None):
     """Past prints, newest first, for the History tab and printer_history: file, start, how long, the result (done,
     cancelled, error, printing), grams per head (the printer's measured filament shared out in the slicer's per-head
     proportions: known for every job with slicer metadata, an estimate for a stopped one) and the finished-part photo the
@@ -1930,6 +1955,7 @@ def history(limit=30, jobs=None, photos=None, who=None):
         jobs = _get(f"/server/history/list?limit={max(1, min(int(limit), 200))}&order=desc")["jobs"]
     photos = gallery() if photos is None else photos
     who = who or starter_lookup()
+    whys = fail_why() if whys is None else whys
     out = []
     for j in jobs:
         meta, end = j.get("metadata") or {}, j.get("end_time") or 0
@@ -1942,7 +1968,8 @@ def history(limit=30, jobs=None, photos=None, who=None):
                     "duration_s": round(j.get("total_duration") or 0), "printing_s": round(j.get("print_duration") or 0),
                     "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
                     "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
-                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True)})
+                    "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True),
+                    "why": (whys.get(j.get("job_id")) or {}).get("why")})
     return out
 
 
@@ -3296,6 +3323,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 record("cancelled a start reminder", job, who=actor(self))
                 return self.send(200, rows)
             return self.send(200, reminders())
+        if p == "/api/why" and self.command == "POST":   # {job_id, why}: what went wrong with a cancelled or failed print
+            try:
+                r = json.loads(self.body() or b"{}")
+                job, why = str(r["job_id"])[:40], r["why"]
+                if why not in WHY_REASONS:
+                    raise ValueError("why is one of: " + ", ".join(WHY_REASONS))
+                st = _get("/server/history/job?uid=" + urllib.parse.quote(job))["job"]
+                if RESULT.get(st.get("status")) not in ("cancelled", "error"):
+                    raise ValueError("only a cancelled or failed print takes a reason")
+                fail_why(job, why, who=actor(self))
+            except (KeyError, ValueError, TypeError, AttributeError) as e:
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                return self.send(502, {"error": f"could not check that print: {e}"})
+            record("said why a print stopped: " + why, st.get("filename") or "", who=actor(self))
+            return self.send(200, {"ok": True, "why": why})
         if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
             try:
                 return self.send(200, needs_now(bed()))

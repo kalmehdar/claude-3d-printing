@@ -676,6 +676,7 @@ def t_history(a):
                      + (f'{took // 60:.0f} h {took % 60:02.0f} min' if took >= 60 else f'{took:.0f} min') + f'  {r["file"]}'
                      + (f'  ({", ".join(f"{h} {g:g} g" for h, g in r["grams"].items())})' if r.get("grams") else "")
                      + (f'  started by {r["who"]}' if r.get("who") else "")
+                     + (f'  why: {r["why"]}' if r.get("why") else "")
                      + (f'  photo: {URL}/gallery-photo/{r["photo"]}' if r.get("photo") else ""))
     return "\n".join(lines) or "No prints yet."
 
