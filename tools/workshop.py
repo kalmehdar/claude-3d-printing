@@ -595,6 +595,51 @@ def morning_summary(now=None):
     return lines
 
 
+WEEKLY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "weekly.txt")   # the date the last recap went out
+
+
+def week_lines(rows, now):
+    """The Sunday recap from history() rows started in the 7 days before now: prints by result, hours, grams, who, why."""
+    week = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing"]
+    if not week:
+        return []
+    by = collections.Counter(r["result"] for r in week)
+    out = [f'{len(week)} print{"s" if len(week) != 1 else ""}: ' + ", ".join(f"{n} {w}" for w, n in
+           (("finished", by["done"]), ("cancelled", by["cancelled"]), ("failed", by["error"])) if n) + "."]
+    hours, grams = sum(r.get("printing_s") or 0 for r in week) / 3600, sum(r.get("total_g") or 0 for r in week)
+    out.append(f"{hours:.1f} h printing" + (f", about {grams:.0f} g of filament." if grams else "."))
+    who = collections.Counter(r.get("who") or "someone" for r in week)
+    if any(r.get("who") for r in week):
+        out.append(" · ".join(f"{w} {n}" for w, n in who.most_common()))
+    why = collections.Counter(r["why"] for r in week if r.get("why"))
+    if why:
+        out.append("What went wrong: " + ", ".join(f"{w} ({n})" if n > 1 else w for w, n in why.most_common()) + ".")
+    return out
+
+
+def weekly_recap(now=None):
+    """Once a week, the first watcher pass from Sunday 19:00 London time: one push about the week's prints, or nothing."""
+    import printer
+    now = time.time() if now is None else now
+    home = london_time(now)
+    today = home.date().isoformat()
+    if home.weekday() != 6 or home.hour < 19:
+        return None
+    try:
+        if open(WEEKLY, encoding="utf-8").read().strip() == today:
+            return None
+    except OSError:
+        pass
+    os.makedirs(os.path.dirname(WEEKLY), exist_ok=True)   # down before the push: a failing push must not repeat every pass
+    write_atomic(WEEKLY, today)
+    lines = week_lines(history(200), now)
+    if not lines:
+        return None
+    record("weekly recap: " + " ".join(lines), who="Workshop")
+    printer.push("Workshop this week", "\n".join(lines), "info", click=CFG.get("url"))
+    return lines
+
+
 def scan_alerts():
     """Copy new warnings and errors from the printer's console into the alert history (kept on disk)."""
     _scanned[0] = time.time()
@@ -672,6 +717,10 @@ def watch_alerts():
                 morning_summary()
             except Exception as e:
                 print("morning summary failed:", e, flush=True)
+            try:
+                weekly_recap()
+            except Exception as e:
+                print("weekly recap failed:", e, flush=True)
             try:   # start reminders: never a start, only the queue order and a push
                 fire_reminders()
             except Exception as e:
