@@ -341,6 +341,11 @@ ADVICE = [   # printer messages seen on the U1, and what the person should do ab
     (r"Probe samples exceed tolerance", "The bed probe got uneven readings, often from something on the plate. Check the bed is clear."),
     (r"auto feeding batch has not yet begun", "A feed step was sent outside a batch; harmless."),
     (r"SpoolLink: .*no spool found for card", "That head read a spool's RFID card that Spoolman has no spool for. Printing carries on; to track its grams, add the card number to that spool in Spoolman."),
+    (r"PEI coated plate not positioned|plate not positioned", "The printer's camera thinks the build plate is not sitting square on the bed. "
+     "When nothing is printing, lift the plate off, check nothing is under it, and put it back flat and lined up with the bed. "
+     "If a print is running and its first layers look fine on the camera, it is often a false alarm: let it carry on."),
+    (r"detected dirty bed|dirty bed", "The printer's camera saw marks or leftovers on the plate. Before the next print, take it off and wash it "
+     "(dish soap and warm water, once it is below 40 C, never acetone), or at least wipe it and check nothing is left from the last print."),
     (r"heater .* not heating|thermal runaway|Heater .* not heating", "A heater fault: switch the printer off and check it before printing again."),
 ]
 
@@ -623,7 +628,12 @@ def alerts(limit=12):
             scan_alerts()
     except (OSError, ValueError, KeyError):
         pass
-    return _alerts[::-1][:limit]
+    # older entries were saved before their advice was written: fill it in from the table as they are served
+    return [a if a.get("advice") else {**a, "advice": advice_for(a.get("text", ""))} for a in _alerts[::-1][:limit]]
+
+
+def advice_for(text):
+    return next((adv for pat, adv in ADVICE if re.search(pat, text or "", re.I)), "")
 
 
 def watch_alerts():
