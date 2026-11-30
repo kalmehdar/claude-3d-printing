@@ -27,6 +27,8 @@
 
 The printer: --printer ADDRESS, or PRINTER_HOST, or {"host": ...} in ~/.config/claude-3d-printing/printer.json.
 The camera: whatever Moonraker lists (stock U1: /server/files/camera/monitor.jpg; Extended Firmware: /webcam/snapshot.jpg), or --camera PATH|URL.
+Workshop: WORKSHOP_URL or "workshop_url" in printer.json (e.g. https://workshop.almehdar.co.uk) sends start, queue, pause,
+resume, cancel and send through Workshop's guarded proxy, logged under WORKSHOP_USER or "workshop_user" (default Khalid).
 Phone push: "ntfy_topic" in printer.json (a long random name; install the ntfy app and subscribe to it). "ntfy_server" if self-hosted.
 Discord: a channel webhook URL in PRINTER_DISCORD_WEBHOOK or "discord_webhook" in printer.json (keep it out of git);
 "discord_mention" (e.g. <@123>) is added to warn and bad posts.
@@ -115,6 +117,58 @@ def call(path, method="GET", body=None, timeout=15, raw=False):
     with urllib.request.urlopen(req, timeout=timeout) as r:
         data = r.read()
     return data if raw else json.loads(data).get("result")
+
+
+WORKSHOP = None   # Workshop's address (WORKSHOP_URL or "workshop_url"): the CLI's changes then go through its proxy
+
+
+def workshop_user():
+    return os.environ.get("WORKSHOP_USER") or CFG.get("workshop_user") or "Khalid"   # Workshop logs every action under this
+
+
+def act(path, method="POST", body=None, headers=None, timeout=15):
+    """A change to the printer (start, queue, pause, cancel, upload, G-code). With Workshop set it goes through Workshop's
+    guarded proxy, so it is logged under the Workshop user and meets the same checks as the page (Khalid, 30 Nov: a job
+    queued from a laptop showed nobody's name). Only when Workshop cannot be reached at all does it go to the printer
+    directly; a refusal or a lost answer stops here, so nothing is ever sent twice or around a check."""
+    global WORKSHOP
+    if WORKSHOP:
+        req = urllib.request.Request(WORKSHOP + "/moonraker" + path, data=body, method=method,
+                                     headers={"X-Workshop": "1", "X-Workshop-User": workshop_user(), **(headers or {})})
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return (json.loads(r.read() or b"{}") or {}).get("result")
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read()).get("error") or e.reason
+            except (ValueError, AttributeError):
+                why = e.reason
+            sys.exit(f"refused by Workshop: {why}")
+        except urllib.error.URLError as e:
+            if not isinstance(e.reason, (ConnectionRefusedError, socket.gaierror)):
+                sys.exit(f"no answer from Workshop ({e.reason}): check `status` before trying again")
+            print(f"Workshop is not reachable ({e.reason}): going to the printer directly", file=sys.stderr)
+            WORKSHOP = None
+        except OSError as e:   # a timeout after sending: it may have happened
+            sys.exit(f"no answer from Workshop ({e}): check `status` before trying again")
+    req = urllib.request.Request(BASE + path, data=body, method=method, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return json.loads(r.read()).get("result")
+
+
+def workshop_api(path, body=None):
+    """POST to one of Workshop's own endpoints (/api/bed, /api/control), logged under the Workshop user."""
+    req = urllib.request.Request(WORKSHOP + path, data=json.dumps(body).encode() if body is not None else None, method="POST",
+                                 headers={"X-Workshop": "1", "X-Workshop-User": workshop_user(), "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read() or b"{}")
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.loads(e.read()).get("error") or e.reason
+        except (ValueError, AttributeError):
+            why = e.reason
+        sys.exit(f"refused by Workshop: {why}")
 
 
 def fetch(path, tail=None, timeout=30):
@@ -466,14 +520,11 @@ def send(path, queue=False):
     b = uuid.uuid4().hex
     body = (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
             "Content-Type: application/octet-stream\r\n\r\n").encode() + open(path, "rb").read() + f"\r\n--{b}--\r\n".encode()
-    req = urllib.request.Request(BASE + "/server/files/upload", data=body, method="POST",
-                                 headers={"Content-Type": f"multipart/form-data; boundary={b}"})
-    with urllib.request.urlopen(req, timeout=600) as r:
-        r.read()
+    act("/server/files/upload", body=body, headers={"Content-Type": f"multipart/form-data; boundary={b}"}, timeout=600)
     if queue:
         if queue_running():   # it would start onto the last print with no bed check
             sys.exit(f"{name} is on the printer but not queued: the queue is running; `queue hold` first")
-        call("/server/job_queue/job?filenames=" + urllib.parse.quote(name), "POST")
+        act("/server/job_queue/job?filenames=" + urllib.parse.quote(name))
     return name
 
 
@@ -768,7 +819,7 @@ def watch(every, frames, alerts=True):
 
 
 def main():
-    global BASE, CAMERA
+    global BASE, CAMERA, WORKSHOP
     conf = load_conf()
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0], formatter_class=argparse.RawDescriptionHelpFormatter,
                                  epilog="\n".join(__doc__.splitlines()[2:]))
@@ -797,6 +848,7 @@ def main():
     if not a.printer:
         sys.exit(f"no printer: pass --printer, set PRINTER_HOST, or write {{\"host\": \"...\"}} to {CONF}")
     BASE, CAMERA = f"http://{a.printer}:{a.port}", a.camera
+    WORKSHOP = (os.environ.get("WORKSHOP_URL") or conf.get("workshop_url") or "").rstrip("/") or None
     c, x = a.cmd, a.args
 
     def need_clear():
@@ -837,7 +889,9 @@ def main():
     elif c == "start":
         need_clear()
         need_loaded(x[0])
-        print(call("/printer/print/start?filename=" + urllib.parse.quote(x[0]), "POST"))
+        if WORKSHOP:   # the person said the bed is empty: tell Workshop, as the page's button does, or its bed check refuses
+            workshop_api("/api/bed")
+        print(act("/printer/print/start?filename=" + urllib.parse.quote(x[0])))
         record("started", x[0])
     elif c == "queue":
         sub = x[0] if x else "list"
@@ -849,21 +903,25 @@ def main():
         elif sub == "add":
             if queue_running():
                 sys.exit("refused: the queue is running and would start this onto the last print; `queue hold` first")
-            print(call("/server/job_queue/job?filenames=" + urllib.parse.quote(x[1]), "POST"))
+            print(act("/server/job_queue/job?filenames=" + urllib.parse.quote(x[1])))
         elif sub == "remove":
-            print(call("/server/job_queue/job?job_ids=" + urllib.parse.quote(x[1]), "DELETE"))
+            print(act("/server/job_queue/job?job_ids=" + urllib.parse.quote(x[1]), "DELETE"))
         elif sub == "start":
             need_clear()
             jobs = call("/server/job_queue/status").get("queued_jobs") or []
             if jobs:
                 need_loaded(jobs[0]["filename"])
-            print(call("/server/job_queue/start", "POST"))
-            call("/server/job_queue/pause", "POST")   # one job per bed check: hold the queue behind it
+            if WORKSHOP:
+                workshop_api("/api/bed")
+            print(act("/server/job_queue/start"))
+            act("/server/job_queue/pause")   # one job per bed check: hold the queue behind it
             print("started the next job; the queue is held again behind it")
         elif sub == "hold":
-            print(call("/server/job_queue/pause", "POST"))
+            print(act("/server/job_queue/pause"))
         else:
             sys.exit("queue: list, add FILE, remove ID, start --bed-clear, hold")
+    elif c == "resume" and WORKSHOP:   # Workshop's Continue has the same checks (detector, photo watch) and logs who
+        print(workshop_api("/api/control", {"action": "resume", "person_checked": a.person_checked}).get("done", "resumed"))
     elif c in ("pause", "resume", "cancel"):
         if c == "resume":   # the same rule as Workshop's Continue (round review, 25 Nov: this skipped it)
             h = hold(query("print_stats", "pause_resume", "machine_state_manager"))
@@ -878,7 +936,7 @@ def main():
                 waiting = []
             if waiting and not a.person_checked:
                 sys.exit("not resumed: Workshop's photo watch paused it. Look at the part, then: resume --person-checked")
-        print(call(f"/printer/print/{c}", "POST"))
+        print(act(f"/printer/print/{c}"))
         record({"pause": "paused", "resume": "resumed", "cancel": "cancelled"}[c], status().get("file") or "")
     elif c == "speed":   # the screen's speed override (M220): safe mid-print, bounded so a typo can't wreck a job
         if not x:

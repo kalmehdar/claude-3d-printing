@@ -16,6 +16,7 @@ p.query = lambda *objs: {"print_stats": {"state": "paused", **state}, "pause_res
                          "machine_state_manager": {"main_state": 0, "action_code": 0}}
 p.hold = lambda s: {"can_resume": True, "why": "spaghetti", "waiting": ""}
 p.call = lambda path, method="GET", *a, **k: posted.append(path) or "ok"
+p.act = lambda path, method="POST", *a, **k: posted.append(path) or "ok"   # changes go through act() since 30 Nov
 p.record = lambda *a, **k: None
 p.status = lambda: {"file": "a.gcode"}
 
