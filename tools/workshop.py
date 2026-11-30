@@ -1969,7 +1969,7 @@ def history(limit=30, jobs=None, photos=None, who=None, whys=None):
                     "result": RESULT.get(j.get("status"), j.get("status") or "unknown"), "status": j.get("status"),
                     "grams": grams, "total_g": round(sum(grams.values()), 1) if grams else None,
                     "slicer_g": meta.get("filament_weight_total"), "photo": photo, "who": who(j), "exists": j.get("exists", True),
-                    "why": (whys.get(j.get("job_id")) or {}).get("why")})
+                    "why": w.get("why") if isinstance(w := whys.get(j.get("job_id")), dict) else None})
     return out
 
 
@@ -3329,14 +3329,20 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 job, why = str(r["job_id"])[:40], r["why"]
                 if why not in WHY_REASONS:
                     raise ValueError("why is one of: " + ", ".join(WHY_REASONS))
-                st = _get("/server/history/job?uid=" + urllib.parse.quote(job))["job"]
+                try:
+                    st = _get("/server/history/job?uid=" + urllib.parse.quote(job))["job"]
+                except urllib.error.HTTPError:
+                    return self.send(404, {"error": "no such print in the printer's history"})
+                except OSError as e:
+                    return self.send(502, {"error": f"could not check that print: {e}"})
                 if RESULT.get(st.get("status")) not in ("cancelled", "error"):
                     raise ValueError("only a cancelled or failed print takes a reason")
-                fail_why(job, why, who=actor(self))
             except (KeyError, ValueError, TypeError, AttributeError) as e:
                 return self.send(400, {"error": str(e)})
+            try:
+                fail_why(job, why, who=actor(self))
             except OSError as e:
-                return self.send(502, {"error": f"could not check that print: {e}"})
+                return self.send(500, {"error": f"could not save the reason: {e}"})
             record("said why a print stopped: " + why, st.get("filename") or "", who=actor(self))
             return self.send(200, {"ok": True, "why": why})
         if p == "/api/needs":   # what needs a person now: the morning alert's lines, any time of day
