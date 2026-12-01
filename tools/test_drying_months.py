@@ -42,4 +42,6 @@ assert workshop.week_lines(rows[3:], now) == []
 
 page = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read()
 assert "c.dried" in page and "dried ${m}" in page
+assert 'rec.drying ? "Dried for" : "Took"' in page and "rec.drying ? rec.duration_s : rec.printing_s" in page   # not "Took 0 min"
+assert '.test(sp.spool || "")' in page   # dried buttons also match Workshop's spool name, not only the head's loaded type
 print("ok")

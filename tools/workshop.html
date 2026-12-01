@@ -1842,13 +1842,16 @@ function renderBanner() {
   // after a drying run (dry-petg-...): one tap marks the spools that were in it as dried today, so the open-days warnings reset
   const dryFile = takeOff && /^dry(ing)?[-_ ]/i.test((S.bed.file || "").split("/").pop()) ? S.bed.file : "";
   const dryMat = (dryFile.match(/pla|petg|tpu|abs|asa/i) || [""])[0].toUpperCase(), types = (S.status.print_task_config || {}).filament_type || [];
-  const dryHeads = dryFile ? [0, 1, 2, 3].filter(i => ((S.spools || {}).heads || {})["T" + i] && (!dryMat || String(types[i] || "").toUpperCase() === dryMat)) : [];
+  // a head counts when its loaded type or Workshop's spool on it names the material: the spools dry on the bed, out of
+  // the heads, so the printer's own type can read PLA for a PETG spool (1 Dec: SUNLU PETG on T0 and T1, no buttons)
+  const dryHeads = dryFile ? [0, 1, 2, 3].filter(i => { const sp = ((S.spools || {}).heads || {})["T" + i];
+    return sp && (!dryMat || String(types[i] || "").toUpperCase() === dryMat || new RegExp("\\b" + dryMat + "\\b", "i").test(sp.spool || "")); }) : [];
   if (dryFile) { text = `Drying done: ${dryFile.replace(/\.gcode$/i, "")}`; sub = `Let the spools cool, take them off the bed, then tap "I took it off".${dryHeads.length ? " Mark the ones you dried:" : ""}`; }
   const doneFile = ps.state === "complete" || takeOff ? (S.bed && S.bed.state === "part waiting" && S.bed.file) || ps.filename : "";
   if (doneFile && (!S.done || S.done.file !== doneFile || Date.now() - S.done.t > 120000)) loadDone(doneFile);   // the photo lands minutes after the end
   const dn = doneFile && S.done && S.done.file === doneFile ? S.done : null, rec = dn && dn.rec, chk = dn && dn.chk;
   const doneHtml = rec || chk ? `<div class="donecard">${rec && rec.photo ? `<img src="/gallery-photo/${enc(rec.photo)}" alt="The finished part on the bed">` : ""}<div>${[
-      rec ? `Took ${hm(rec.printing_s)}${rec.who ? ", started by " + esc(rec.who) : ""}` : "",
+      rec ? `${rec.drying ? "Dried for" : "Took"} ${hm(rec.drying ? rec.duration_s : rec.printing_s)}${rec.who ? ", started by " + esc(rec.who) : ""}` : "",
       rec && Object.keys(rec.grams || {}).length ? "Used " + Object.entries(rec.grams).map(([k, g]) => `${esc(k)}&nbsp;${Math.round(g)}&nbsp;g`).join(", ") : "",
       chk ? `Claude's look: <b>${esc(chk.quality)}</b>${chk.flaws && chk.flaws.length ? " (" + esc(chk.flaws.join(", ").replace(/_/g, " ")) + ")" : ""}. ${esc(chk.reason || "")}` : ""].filter(Boolean).join("<br>")}</div></div>` : "";
   const idle = ps.state !== "printing" && ps.state !== "paused", other = S.plate === "smooth" ? "textured" : "smooth";
