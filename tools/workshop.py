@@ -600,9 +600,16 @@ WEEKLY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", 
 
 def week_lines(rows, now):
     """The Sunday recap from history() rows started in the 7 days before now: prints by result, hours, grams, who, why."""
-    week = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing" and not r.get("drying")]
+    import insights
+    done = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing"]
+    week = [r for r in done if not r.get("drying")]
+    dried = collections.Counter()   # material -> hours the bed dried spools (a drying run is not a print)
+    for r in done:
+        if r.get("drying") and (r.get("duration_s") or 0) >= insights.MIN_DRY_S:
+            dried[dry_material(r.get("file"))] += r["duration_s"] / 3600
+    dry_line = ["Dried " + ", ".join(f"{m} {round(h, 1):g} h" for m, h in dried.most_common()) + "."] if dried else []
     if not week:
-        return []
+        return dry_line
     by = collections.Counter(r["result"] for r in week)
     out = [f'{len(week)} print{"s" if len(week) != 1 else ""}: ' + ", ".join(f"{n} {w}" for w, n in
            (("finished", by["done"]), ("cancelled", by["cancelled"]), ("failed", by["error"])) if n) + "."]
@@ -613,7 +620,7 @@ def week_lines(rows, now):
     why = collections.Counter(r["why"] for r in week if r.get("why"))
     if why:
         out.append("What went wrong: " + ", ".join(f"{w} ({n})" if n > 1 else w for w, n in why.most_common()) + ".")
-    return out
+    return out + dry_line
 
 
 def weekly_recap(now=None):
@@ -825,6 +832,12 @@ def is_drying(file, meta=None):
     if re.match(r"(?i)dry(ing)?[-_ ]", os.path.basename(file or "")):
         return True
     return bool(meta.get("estimated_time")) and not meta.get("object_height")
+
+
+def dry_material(file):
+    """What a drying run dried, from its dry-<material>-... name (PETG for dry-petg-65c-6h); "filament" when it doesn't say."""
+    m = re.match(r"(?i)dry(?:ing)?[-_ ]([a-z]+)", os.path.basename(file or ""))
+    return m.group(1).upper() if m else "filament"
 
 
 DRY_TEMPS = {"PLA": 55, "PETG": 65}   # bed °C with the spools on it (Khalid, 30 Nov)
@@ -2159,7 +2172,8 @@ def insight(kind):
         jobs = _get("/server/history/list?limit=300&order=desc")["jobs"]
         who = starter_lookup()
         found = {(j.get("filename"), int((j.get("start_time") or 0) // 60)): w for j in jobs if (w := who(j))}
-        out = insights.costs(jobs, filament_prices(CFG.get("register")), found)
+        out = insights.costs(jobs, filament_prices(CFG.get("register")), found,
+                             drying=lambda j: dry_material(j.get("filename")) if is_drying(j.get("filename"), j.get("metadata")) else None)
         out["prints"] = [{**r, "when": r["when"].isoformat(timespec="minutes")} for r in out["prints"][:60]]
         return out
     if kind == "plan":
