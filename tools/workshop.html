@@ -544,6 +544,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
 
     <section id="tab-history" hidden>
       <div class="stats" id="hStats"></div>
+      <div class="card" id="weekCard" hidden style="margin-bottom:16px"><div class="chead"><h2>Last 7 days</h2><span class="foot">Sunday 19:00 to your phone</span></div><div id="weekBox"></div></div>
       <div class="list" id="hList" style="margin-bottom:16px"></div>
       <details class="card fold" id="galCard" hidden style="margin-bottom:16px" open><summary><h2>Finished parts</h2></summary><div class="cards gal" id="galBox"></div></details>
       <details class="card fold" id="tlCard" hidden style="margin-bottom:16px"><summary><h2>Printer timelapses</h2></summary><div id="tlBox"></div></details>
@@ -1636,7 +1637,7 @@ async function openDesign(key) {
 /* ---------- history ---------- */
 let histAll = false; const HIST_FIRST = 12;
 async function loadHistory() {
-  loadCosts(); loadTimelapses(); loadGallery();
+  loadWeek(); loadCosts(); loadTimelapses(); loadGallery();
   try {
     await loadAccuracy();
     if (!FR.jobs) await loadFrames();
@@ -2038,6 +2039,12 @@ async function loadTimelapses() {
       panel: `<video controls preload="metadata" playsinline style="width:100%;border-radius:8px;background:#000;margin-bottom:12px" ${v.cover ? `poster="${url(v.cover)}"` : ""} src="${url(v.file)}"></video>` +
         pkv([["Print", esc(v.print)], ["Made", day(v.t)], ["Size", (v.size / 1048576).toFixed(1) + " MB"], ["File", esc(v.file)]])})).join("")}</div>
     <p class="note" style="margin:8px 0 0">Made by the printer itself (1080p) for each print. Workshop's layer photos are on Now.</p>`;
+}
+async function loadWeek() {
+  let w; try { w = await api("/api/week"); } catch (e) { return; }
+  $("#weekCard").hidden = false;
+  $("#weekBox").innerHTML = w.lines.length ? w.lines.map(l => `<div>${esc(l)}</div>`).join("") + `<p class="note" style="margin:8px 0 0">What the Sunday recap would say if it went out now.</p>`
+    : `<p class="note" style="margin:0">No prints or drying in the last 7 days. An empty week sends no recap.</p>`;
 }
 async function loadCosts() {
   let c; try { c = await api("/api/costs"); } catch (e) { return; }

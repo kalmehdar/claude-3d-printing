@@ -28,6 +28,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/spoolman` | Spoolman's spools by head: grams left and used, low under 200 g (needs `"spoolman"` in printer.json) |
 | `/api/spools` | Workshop's own spool ledger (grams per head, from the printer's measured use) |
 | `/api/costs` | filament and cost per print, per month and per person who started it |
+| `/api/week` | the Sunday recap's lines for the last 7 days, as `{"lines": [...]}` (empty when nothing was printed or dried) |
 | `/api/plan` | the queue as a plan: each job's start and end, and starts that fall in the quiet hours (03:00 to 08:00) |
 | `/api/accuracy` | slicer against printer: time, warm-up minutes and filament ratios from finished prints |
 | `/api/history[?limit=30]` | past prints, newest first: file, start, duration, result (done, cancelled, error, printing), grams per head, who started it, the finished-part photo (`/gallery-photo/<photo>`) |
