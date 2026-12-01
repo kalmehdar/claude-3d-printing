@@ -54,12 +54,27 @@ def grams(mm, material):
     return mm * AREA * DENSITY.get(str(material).upper().split(";")[0], 1.25)
 
 
-def costs(jobs, prices, starters=None):
+MIN_DRY_S = 600   # a drying run stopped within 10 minutes was a false start, not drying
+
+
+def costs(jobs, prices, starters=None, drying=None):
     """Per print, per month and per person, from Moonraker history jobs. prices: {MATERIAL: £ per kg};
-    starters: {(filename, start_time rounded to the minute): who} from the activity log (who pressed start)."""
+    starters: {(filename, start_time rounded to the minute): who} from the activity log (who pressed start);
+    drying: job -> the material a drying run dried, or None for a print. Drying runs are not prints: their hours go
+    in "dried" per month and material (Khalid, 1 Dec)."""
     starters = starters or {}
-    rows, months, people, month_people = [], {}, {}, {}
+    rows, months, people, month_people, dried = [], {}, {}, {}, {}
     for j in jobs:
+        mat = drying(j) if drying else None
+        if mat is not None:
+            secs = j.get("total_duration") or 0
+            if j.get("status") != "in_progress" and secs >= MIN_DRY_S:
+                month = dt.datetime.fromtimestamp(j.get("start_time") or 0).strftime("%Y-%m")
+                months.setdefault(month, {"prints": 0, "grams": 0.0, "cost": 0.0})   # a month with only drying still shows
+                d = dried.setdefault(month, {}).setdefault(mat, {"runs": 0, "hours": 0.0})
+                d["runs"] += 1
+                d["hours"] += secs / 3600
+            continue
         if not j.get("filament_used"):
             continue
         mat = str((j.get("metadata") or {}).get("filament_type") or "").split(";")[0].upper()
@@ -76,7 +91,10 @@ def costs(jobs, prices, starters=None):
             d["prints"] += 1
             d["grams"] = round(d["grams"] + g, 1)
             d["cost"] = round(d["cost"] + c, 2)
-    return {"prints": rows, "months": months, "people": people, "month_people": month_people}
+    for by_mat in dried.values():
+        for d in by_mat.values():
+            d["hours"] = round(d["hours"], 1)
+    return {"prints": rows, "months": months, "people": people, "month_people": month_people, "dried": dried}
 
 
 def mesh(bed_mesh):

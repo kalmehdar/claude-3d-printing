@@ -2041,8 +2041,8 @@ async function loadCosts() {
   if (!months.length) return;
   $("#costCard").hidden = false;
   const table = (head, rows) => `<table class="ctable"><tr><th>${head}</th><th>Prints</th><th>Filament</th><th>Cost</th></tr>${rows.map(([k, v, who]) => `<tr><td>${esc(k)}${who ? `<br><small class="note">${esc(who)}</small>` : ""}</td><td>${v.prints}</td><td>${v.grams} g</td><td>£${v.cost.toFixed(2)}</td></tr>`).join("")}</table>`;
-  $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v, Object.entries((c.month_people || {})[k] || {}).sort((a, b) => b[1].prints - a[1].prints).map(([w, x]) => `${w} ${x.prints}`).join(" · ")]))}</div><div>${table("Who started it", people)}</div></div>
-    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Not via Workshop" means it was started at the printer's screen or in Fluidd, so no name was logged.</p>`;
+  $("#costBox").innerHTML = `<div class="two"><div>${table("Month", months.map(([k, v]) => [new Date(k + "-01").toLocaleDateString("en-GB", {month: "long", year: "numeric"}), v, Object.entries((c.month_people || {})[k] || {}).sort((a, b) => b[1].prints - a[1].prints).map(([w, x]) => `${w} ${x.prints}`).concat(Object.entries((c.dried || {})[k] || {}).map(([m, x]) => `dried ${m} ${+x.hours.toFixed(1)} h`)).join(" · ")]))}</div><div>${table("Who started it", people)}</div></div>
+    <p class="note" style="margin:10px 0 0">From the printer's own measure of filament used. Cost needs a price in the filament register; "Not via Workshop" means it was started at the printer's screen or in Fluidd, so no name was logged. Drying runs are not prints: their hours show under the month as "dried".</p>`;
 }
 async function loadPlan() {
   let p; try { p = await api("/api/plan"); } catch (e) { return; }
