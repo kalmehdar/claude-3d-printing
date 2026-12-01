@@ -18,8 +18,8 @@ rows = [{"start": now - 3600, "result": "done", "printing_s": 7200, "total_g": 4
 lines = workshop.week_lines(rows, now)
 assert lines[0] == "3 prints: 1 finished, 1 cancelled, 1 failed.", lines
 assert lines[1] == "2.5 h printing, about 45 g of filament.", lines
-assert lines[2] == "Khalid 2 · Mohamed 1", lines
-assert workshop.week_lines([dict(rows[0], who="")], now)[2] == "not via Workshop 1"
+assert lines[2] == "Started by Khalid 2 · Mohamed 1", lines
+assert workshop.week_lines([dict(rows[0], who="")], now)[2] == "Started by someone outside Workshop 1"
 assert lines[3] == "What went wrong: came off the bed (2).", lines
 assert workshop.week_lines(rows[3:], now) == []
 

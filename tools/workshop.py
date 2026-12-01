@@ -615,8 +615,8 @@ def week_lines(rows, now):
            (("finished", by["done"]), ("cancelled", by["cancelled"]), ("failed", by["error"])) if n) + "."]
     hours, grams = sum(r.get("printing_s") or 0 for r in week) / 3600, sum(r.get("total_g") or 0 for r in week)
     out.append(f"{hours:.1f} h printing" + (f", about {grams:.0f} g of filament." if grams else "."))
-    who = collections.Counter(r.get("who") or "not via Workshop" for r in week)
-    out.append(" · ".join(f"{w} {n}" for w, n in who.most_common()))
+    who = collections.Counter(r.get("who") or "someone outside Workshop" for r in week)
+    out.append("Started by " + " · ".join(f"{w} {n}" for w, n in who.most_common()))   # a bare "not via Workshop 3" read as nothing (1 Dec)
     why = collections.Counter(r["why"] for r in week if r.get("why"))
     if why:
         out.append("What went wrong: " + ", ".join(f"{w} ({n})" if n > 1 else w for w, n in why.most_common()) + ".")
