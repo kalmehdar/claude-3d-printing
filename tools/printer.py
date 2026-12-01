@@ -81,10 +81,13 @@ def push(title, text="", level="info", click=None):
                                  headers={"Content-Type": "application/json", "User-Agent": "claude-3d-printing"})
     try:
         urllib.request.urlopen(req, timeout=10).read()
-        return True
+        ok = True
     except OSError as e:
         print("push failed:", getattr(e, "code", e), file=sys.stderr)   # never echo the topic
-        return False
+        ok = False
+    # in the activity log, so "did the alert go out?" has an answer (1 Dec: the first Drying finished alert left no trace)
+    record("phone alert sent" if ok else "phone alert failed", title[:250], who="Workshop", via="ntfy")
+    return ok
 
 
 def notify(title, text="", level="info", click=None):
