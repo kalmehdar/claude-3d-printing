@@ -3691,6 +3691,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 lines = []
             lines = [x for x in lines if '"queued"' in x or '"sliced and queued"' in x]
             return self.send(200, queue_who(jobs, lines))
+        if p == "/api/week" and self.command == "GET":   # the Sunday recap's lines for the last 7 days, read-only (Khalid, 1 Dec)
+            try:
+                return self.send(200, {"lines": week_lines(history(200), time.time())})
+            except (OSError, ValueError, KeyError) as e:
+                return self.send(502, {"error": f"could not read it: {e}"})
         if p in ("/api/health", "/api/costs", "/api/plan", "/api/spoolman"):   # read-only views built by tools/insights.py
             try:
                 return self.send(200, insight(p.rsplit("/", 1)[1]))
