@@ -44,4 +44,6 @@ page = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="
 assert "c.dried" in page and "dried ${m}" in page
 assert 'rec.drying ? "Dried for" : "Took"' in page and "rec.drying ? rec.duration_s : rec.printing_s" in page   # not "Took 0 min"
 assert '.test(sp.spool || "")' in page   # dried buttons also match Workshop's spool name, not only the head's loaded type
+assert 'r.drying ? ["dried " + hm(j.total_duration)]' in page and 'hm(r.drying ? j.total_duration : j.print_duration)' in page   # History rows: not "0 min, 0.0 m"
+assert '["Filament", r.drying ? ""' in page
 print("ok")
