@@ -516,6 +516,30 @@ for _bad in ({"path": "/etc/passwd"}, {"path": "/nope/part.stl"}):
         _pm.t_upload_model(_bad); raise AssertionError(_bad)
     except ValueError:
         pass
+# printer_send_gcode: local .gcode only, through Workshop's guarded upload, never a print field, queue only when asked
+for _bad in ({"path": "/etc/passwd"}, {"path": "/nope/part.gcode"}):
+    try:
+        _pm.t_send_gcode(_bad); raise AssertionError(_bad)
+    except ValueError:
+        pass
+import tempfile as _tf, urllib.request as _ur
+_g = _tf.NamedTemporaryFile("wb", suffix=".gcode", delete=False); _g.write(b"G28\nT2\n"); _g.close()
+_sent, _queued, _real = [], [], _ur.urlopen
+class _Ok:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+    def read(self): return b"{}"
+_ur.urlopen = lambda req, timeout=None: (_sent.append(req), _Ok())[1]
+_pm.mr = lambda m, path, **k: _queued.append(path)
+try:
+    assert "queued" not in _pm.t_send_gcode({"path": _g.name}) and not _queued
+    assert _pm.t_send_gcode({"path": _g.name, "queue": True}).endswith("bed is clear.") and len(_queued) == 1
+finally:
+    _ur.urlopen = _real
+assert _sent[0].full_url.endswith("/moonraker/server/files/upload") and _sent[0].get_header("X-workshop-user") == _pm.USER
+assert os.path.basename(_g.name).encode() in _sent[0].data and b'name="print"' not in _sent[0].data and b"G28\nT2\n" in _sent[0].data
+assert _queued[0].endswith(urllib.parse.quote(os.path.basename(_g.name)))
+os.unlink(_g.name)
 # the page's own script must parse (a stray // once cut a one-line function in half and the whole page stopped)
 import re as _re, shutil as _sh
 if _sh.which("node"):

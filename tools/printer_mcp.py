@@ -22,6 +22,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 URL = os.environ.get("WORKSHOP_URL", "http://127.0.0.1:8090").rstrip("/")
 USER = os.environ.get("WORKSHOP_USER", "someone")
@@ -515,6 +516,29 @@ def t_upload_model(a):
             + (f'. {d["queue_note"]}' if d.get("queue_note") else "") + ". Nothing starts until a person says the bed is clear.")
 
 
+def t_send_gcode(a):
+    """Upload G-code already sliced on this computer through Workshop's guarded proxy (logged under this person,
+    refused if it would start itself). Mohamed, 2 Dec 2026: his Claude slices on his Mac and had no way to send it."""
+    path = os.path.expanduser(a["path"])
+    name = os.path.basename(path)
+    if not name.lower().endswith((".gcode", ".gco", ".g")) or not os.path.isfile(path):
+        raise ValueError("give the path of a sliced .gcode file on this computer")
+    b = uuid.uuid4().hex
+    body = (f'--{b}\r\nContent-Disposition: form-data; name="file"; filename="{name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n").encode() + open(path, "rb").read() + f"\r\n--{b}--\r\n".encode()
+    req = urllib.request.Request(URL + "/moonraker/server/files/upload", data=body, method="POST",
+                                 headers={"X-Workshop": "1", "X-Workshop-User": USER,
+                                          "Content-Type": f"multipart/form-data; boundary={b}"})
+    try:
+        with urllib.request.urlopen(req, timeout=600) as r:
+            r.read()
+    except urllib.error.HTTPError as e:
+        raise RuntimeError((json.loads(e.read() or b"{}") or {}).get("error") or f"Workshop said HTTP {e.code}")
+    if a.get("queue"):
+        mr("POST", "/server/job_queue/job?filenames=" + urllib.parse.quote(name))
+    return f"{name} is on the printer" + (", queued" if a.get("queue") else "") + ". Nothing starts until a person says the bed is clear."
+
+
 HEATERS = {"T0": "extruder", "T1": "extruder1", "T2": "extruder2", "T3": "extruder3", "bed": "heater_bed"}
 MAX_C = {"bed": 110}   # nozzles 300 (the U1's hot ends); the bed 110
 
@@ -779,6 +803,8 @@ TOOLS = [
       "preset": {"type": "string", "description": "lean (default), quality, strong, fine, polished, draft or standard"}, "queue": {"type": "boolean"},
       "glue": {"type": "boolean", "description": "PETG on the smooth plate only: the person confirmed a glue-stick layer is on"},
       "allow_substitute": {"type": "boolean", "description": "slice anyway with the nearest loaded colour (ask the person first)"}}, t_upload_model, ["path"]),
+    ("printer_send_gcode", "Send G-code already sliced on this computer (e.g. in Orca Slicer) to the printer, optionally adding it to the queue. Goes through Workshop's checks and is logged under this person. Never starts a print; check the heads it uses are loaded (printer_status) before it is started.",
+     {"path": {"type": "string", "description": "the .gcode file on this computer"}, "queue": {"type": "boolean"}}, t_send_gcode, ["path"]),
     ("printer_control", "Heaters off, motors off, or home the printer. Workshop refuses all three while a print runs. Home moves the head: ask the person first and pass nothing_in_the_way.",
      {"action": {"type": "string", "enum": ["heaters_off", "motors_off", "home"]}, "nothing_in_the_way": {"type": "boolean"}}, t_control, ["action"]),
     ("printer_doctor", "The print doctor's latest reports: after a pause, a failure or a flawed finish, Claude reads the layer photos and slicer settings and suggests setting changes. Read them before re-slicing a print that went wrong.", {}, t_doctor),
