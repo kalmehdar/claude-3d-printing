@@ -3115,7 +3115,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             _poll_cache[path] = (time.time(), r.status, body, ctype)
         self.send(r.status, body, ctype, keep)
 
-    MCP_LOCAL_ONLY = ("printer_upload_model",)   # 22 Nov 2026 review: over HTTP it read files on alm-01
+    MCP_LOCAL_ONLY = ("printer_upload_model", "printer_send_gcode")   # 22 Nov 2026 review: over HTTP they would read files on alm-01
 
     def mcp(self):
         """The printer tools as an MCP server over HTTP (Streamable HTTP, stateless, JSON replies), so anyone's Claude
