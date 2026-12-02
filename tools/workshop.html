@@ -408,7 +408,7 @@ pre.console{background:#0b0c0e;border:1px solid var(--line);border-radius:8px;pa
             <div class="actions" id="jobActions"></div>
           </div>
           <div class="card cam" id="camCard"><div class="camview"><img id="camImg" alt="Live camera inside the printer"><span class="stamp" id="camStamp">Camera</span>
-            <div class="camtools"><button class="btn sm" id="lightBtn" aria-pressed="false">Light</button><button class="btn sm" id="camFull" aria-label="Full screen camera">Full screen</button><button class="btn sm" id="screenBtn" hidden aria-label="The printer's own screen">Screen</button><button class="btn sm" id="viewBed" title="Raise the bed to the camera so the plate is in view (idle only)">Bed into view</button><button class="btn sm" id="camMode" hidden aria-label="Switch between live video and stills">Stills</button></div></div>
+            <div class="camtools"><button class="btn sm" id="lightBtn" aria-pressed="false">Light</button><button class="btn sm" id="camFull" aria-label="Full screen camera">Full screen</button><button class="btn sm" id="screenBtn" hidden aria-label="The printer's own screen">Screen</button><button class="btn sm" id="viewBed" title="Raise the bed to the camera so the plate is in view (idle only)">Bed into view</button><button class="btn sm" id="lowerBed" title="Lower the bed without homing (idle only)">Lower bed</button><button class="btn sm" id="camMode" hidden aria-label="Switch between live video and stills">Stills</button></div></div>
             <div class="pip" id="l3Card" hidden><div class="viewer" id="l3"></div><span class="stamp" id="l3Stamp">3D</span>
               <div class="camtools"><button class="btn sm" id="l3Swap" aria-pressed="false" aria-label="Show the 3D view large">Large</button><button class="btn sm" id="l3Reset" aria-label="Back to the starting view">Reset</button></div></div></div>
           <div class="card" id="lastCard" hidden><h2>Last print</h2><div id="lastBox"></div></div>
@@ -2098,6 +2098,9 @@ const stillsFull = $("#camFull").onclick;
 $("#viewBed").onclick = () => { const st = S.status?.print_stats?.state; if (st === "printing" || st === "paused") return toast("A print is running: the bed is already in view.", true);
   confirmSheet("Bring the bed into view?", "The printer homes if its motors are off (the bed goes down first, away from the head), then raises the bed so the head stays 20 mm above the last print's height. If something taller is on the plate, take it off first.", "Raise the bed", async () => {
     const v = await post("/api/view-bed", {}); toast(`Bed at Z ${v.z} mm` + (v.homed ? " (homed first)" : "")); camTick(); }); };
+$("#lowerBed").onclick = () => { const st = S.status?.print_stats?.state; if (st === "printing" || st === "paused") return toast("A print is running: the bed stays where the print needs it.", true);
+  confirmSheet("Lower the bed?", "The bed goes down to Z 200 without homing, from where Workshop last knew it was. The head does not move. If nobody knows where the bed is, home instead (the bed goes down first).", "Lower the bed", async () => {
+    const v = await post("/api/lower-bed", {}); toast(v.moved ? `Bed at Z ${v.z} mm` : `Bed already at Z ${v.z} mm or lower`); camTick(); }); };
 $("#camMode").onclick = () => camSet(camPref() === "video" ? "stills" : "video");
 // The printer's camera serves only a few live viewers ("max clients reached"), and every open tab held one even when
 // nobody was looking (22 Nov: a phone could not get live video). Hidden page: close the stream; back: reconnect.

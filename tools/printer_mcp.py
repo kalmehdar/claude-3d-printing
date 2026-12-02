@@ -663,6 +663,12 @@ def t_control(a):
     return done
 
 
+def t_lower_bed(a):
+    """Bed down without homing, from the remembered Z."""
+    v = http("POST", "/api/lower-bed", {} if a.get("z_mm") is None else {"z_mm": a["z_mm"]}, timeout=180)
+    return [{"type": "text", "text": f"The bed is at Z {v['z']} mm" + ("" if v.get("moved") else " (already there or lower; nothing moved)") + "."}]
+
+
 def t_view_bed(a):
     """Bed up to the camera so the plate can be seen; then a picture."""
     body = {} if a.get("tallest_mm") is None else {"tallest_mm": a["tallest_mm"]}
@@ -824,6 +830,8 @@ TOOLS = [
      {"layer": {"type": "integer"}, "off": {"type": "boolean"}}, t_pause_at_layer),
     ("printer_view_bed", "Bring the bed up to the camera so you can see the plate (after a print the bed drops out of view). Idle only. Homes first if the motors are off (Z homes downwards, away from the head), then raises the bed until the head is 20 mm above the tallest thing on the plate, which is the last print's height, or tallest_mm when the person says something taller is there. Returns a picture.",
      {"tallest_mm": {"type": "number", "minimum": 0, "maximum": 230}}, t_view_bed),
+    ("printer_lower_bed", "Lower the bed WITHOUT homing (e.g. to get a part or the plate off after printer_view_bed). Idle only, Z only, down only: from the bed's remembered height to z_mm (default 200, never past 250), then motors off. Refuses when the height is not known; then home instead.",
+     {"z_mm": {"type": "number", "minimum": 1, "maximum": 250}}, t_lower_bed),
     ("printer_screen", "A picture of what the printer's own touchscreen shows right now.", {}, t_screen),
     ("printer_speed", "Set the print speed override (as on the printer screen), 50 to 150 percent; safe mid-print. Say why and watch the next layers after a big change.",
      {"percent": {"type": "integer", "minimum": 50, "maximum": 150}}, t_speed, ["percent"]),
