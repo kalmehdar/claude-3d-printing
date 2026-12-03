@@ -65,4 +65,23 @@ assert w.view_bed()["homed"] is True and s[0] == "G28" and s[-1] == "M400", s   
 os.remove(w.LAST_Z)
 s = fake_view()   # nothing remembered: homes
 assert s == [] and w.view_bed()["homed"] is True and s[0] == "G28", s
+
+# lower_bed without homing: down only, from the remembered Z, Z only, motors off after
+w.remember_z(45)
+s = fake_view()
+v = w.lower_bed()
+assert v == {"z": 200.0, "moved": True} and s == ["SET_KINEMATIC_POSITION Z=45.0", "G90", "G1 Z200.0 F900", "M400", "M84"], (v, s)
+assert w.known_z() == 200.0
+s = fake_view()
+assert w.lower_bed(100) == {"z": 200.0, "moved": False} and s == [], s   # never up
+s = fake_view(homed="xyz")   # homed: the printer's own Z (45), no forced position, motors stay on
+assert w.lower_bed(150)["moved"] and s == ["G90", "G1 Z150.0 F900", "M400"], s
+os.remove(w.LAST_Z)
+s = fake_view()
+try: w.lower_bed(); raise AssertionError("moved with no known Z")
+except ValueError: pass
+assert s == []
+for bad in (0, 251):
+    try: w.lower_bed(bad); raise AssertionError(f"accepted Z {bad}")
+    except ValueError: pass
 print("bed lift checks passed")

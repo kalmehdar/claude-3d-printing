@@ -2621,6 +2621,34 @@ def view_bed(tallest=None):
     return {"z": z, "homed": not homed}
 
 
+LOWER_MAX = 250   # Z's endstop is at 275 (the bottom); the remembered Z can be a little under the true one, so stop short
+
+
+def lower_bed(z=200.0):
+    """Lower the bed without homing (Khalid, 2 Dec 2026), the reverse of view_bed(): from the remembered Z, down only, to
+    z (default 200, where PRINT_END parks it), never past LOWER_MAX. Idle only; Z only; motors off again so any real
+    move still homes first. Unhomed and nothing remembered: refuses (homing is then the safe way down, Z homes
+    downwards). Returns {"z", "moved"}."""
+    z = float(z)
+    if not 0 < z <= LOWER_MAX:
+        raise ValueError(f"lower the bed to 1 to {LOWER_MAX} mm")
+    with moonraker("GET", "/printer/objects/query?print_stats=state&toolhead=homed_axes,position", timeout=5) as r:
+        st = json.load(r)["result"]["status"]
+    if st["print_stats"]["state"] in ("printing", "paused"):
+        raise PermissionError("a job is running; the bed is where the print needs it")
+    homed = "z" in st["toolhead"].get("homed_axes", "")
+    k = st["toolhead"]["position"][2] if homed else known_z()
+    if k is None:
+        raise ValueError("the bed's height is not known: home the printer instead (Z homes downwards, away from the head)")
+    if z <= k:
+        return {"z": round(k, 1), "moved": False}   # already there or lower: down only, never up
+    cmds = ["G90", f"G1 Z{z} F900", "M400"] if homed else [f"SET_KINEMATIC_POSITION Z={k}", "G90", f"G1 Z{z} F900", "M400", "M84"]
+    for cmd in cmds:
+        moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+    remember_z(z)
+    return {"z": z, "moved": True}
+
+
 LIFT_MAX_PART = 190   # PRINT_END sends the bed to Z200 only when the last layer is under Z195
 
 
@@ -3882,6 +3910,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError as e:
                 return self.send(502, {"error": f"printer: {e}"})
             record("brought the bed up to the camera", f"Z {v['z']} mm" + (", homed first" if v["homed"] else ""), who=actor(self))
+            return self.send(200, v)
+        if p == "/api/lower-bed" and self.command == "POST":   # bed down without homing, from the remembered Z
+            try:
+                req = json.loads(self.body() or b"{}")
+                v = lower_bed(float((req if isinstance(req, dict) else {}).get("z_mm", 200)))
+            except PermissionError as e:
+                return self.send(409, {"error": str(e)})
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                return self.send(502, {"error": f"printer: {e}"})
+            if v["moved"]:
+                record("lowered the bed without homing", f"Z {v['z']} mm", who=actor(self))
             return self.send(200, v)
         if p in ("/api/unload", "/api/load") and self.command == "POST":
             try:
