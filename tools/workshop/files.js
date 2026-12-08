@@ -76,7 +76,7 @@ function renderFiles() {
       return head + issue({icon, id: (grouped ? "F-" : "N-") + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
         detail: [state ? esc(state) : "", fh.need.length ? `<span class="hneed">${esc(fh.need.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
         meta: [fh.dots, m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", purgeTag(m), c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
-        acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") +
+        acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,var(--stage),var(--stage-2) 75%)"></div>` : "") +
           pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
                ["Heads", esc(fh.words) + (fh.need.length ? `<br><span class="hneed">${esc(fh.need.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],

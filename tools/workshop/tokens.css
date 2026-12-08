@@ -1,10 +1,96 @@
+/* ============================================================
+   tokens.css: every colour, font and size the Workshop page uses.
+   The look comes from KeyProof's operator app (graphite and white, hairlines, mono labels, no navy):
+   light is KeyProof's paper palette, dark is KeyProof's dark palette. It follows the device's light or dark
+   setting; the Theme button stores a choice in data-theme on <html>.
+
+   RULES (docs/workshop-ui.md)
+   1. ui.css and the scripts use these names only: no hex or rgba anywhere else, except over the camera
+      picture (--media-*), which is dark in both themes because video is.
+   2. A new colour is a new token here, with a value in BOTH themes.
+   3. Status colours mean status: --ok printing or fine, --warn needs a hand, --bad stopped or broken,
+      --info finished. Never decoration.
+   ============================================================ */
 :root{
-  --bg:#08090a;--side:#0d0e10;--panel:#101113;--panel2:#16171a;--hover:#1b1c20;
-  --line:rgba(255,255,255,.07);--line2:rgba(255,255,255,.11);
-  --text:#eeeff1;--dim:#8a8d95;--faint:#5c5f67;
-  --accent:#7c80f0;--accent-ink:#fff;--ok:#4cb782;--warn:#f0bf4c;--bad:#eb5d5d;--info:#5e9ef0;
-  --r:8px;--r2:6px;--tab:64px;
-  font-family:Inter,ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
-  font-feature-settings:"cv11","ss01";
+  /* light: KeyProof paper */
+  --bg:#f6f7f9;            /* page ground (KeyProof grey-50) */
+  --side:#f9fafb;          /* side rail (grey-25) */
+  --panel:#ffffff;         /* cards and inputs */
+  --panel2:#f2f4f7;        /* raised controls, chips (grey-100) */
+  --hover:#eaecf1;         /* hover (grey-150) */
+  --line:#e4e7ec;          /* hairline (grey-200) */
+  --line2:#d0d5dd;         /* control edge (grey-300) */
+  --line3:#98a2b3;         /* control edge on hover (grey-400) */
+  --text:#101828;          /* ink (grey-900) */
+  --dim:#475467;           /* secondary ink (grey-600) */
+  --faint:#667085;         /* quiet metadata (grey-500) */
+  --accent:#101828;        /* primary action: graphite ink, never a brand colour */
+  --accent-hover:#344054;
+  --accent-ink:#ffffff;
+  --accent-soft:rgba(16,24,40,.10);   /* focus halo, selection */
+  --link:#101828;
+  --ok:#067647; --ok-bg:#ecfdf3; --ok-line:#abefc6;
+  --warn:#b54708; --warn-bg:#fffaeb; --warn-line:#fedf89;
+  --bad:#b42318; --bad-bg:#fef3f2; --bad-line:#fecdca;
+  --info:#175cd3; --info-bg:#eff8ff; --info-line:#b2ddff;
+  --glass:rgba(246,247,249,.84);       /* sticky header over scrolling content */
+  --glass-2:rgba(255,255,255,.94);     /* phone tab bar */
+  --scrim:rgba(16,24,40,.40);          /* behind a sheet */
+  --shadow-1:0 1px 2px rgba(16,24,40,.06);
+  --shadow-3:0 8px 16px -6px rgba(16,24,40,.12),0 24px 48px -12px rgba(16,24,40,.18);
+  --stage:#1a1b20; --stage-2:#0b0c0e;  /* behind a 3D model or a print photo: dark in both themes, like the camera */
+  --swatch-edge:rgba(16,24,40,.25);    /* the ring round a filament colour dot */
+
+  /* over the camera picture: the same in both themes */
+  --media:#000; --media-2:#0b0c0e; --media-ink:#ffffff;
+  --media-chip:rgba(0,0,0,.6); --media-btn:rgba(16,17,19,.78); --media-line:rgba(255,255,255,.12);
+
+  /* type: KeyProof's faces, with system fallbacks so the page never waits on a font */
+  --font:"Archivo",ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --mono:"JetBrains Mono",ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --fs:14px; --fs-sm:12.5px; --fs-xs:11.5px; --fs-label:10.5px;
+
+  /* shape and size */
+  --r:10px;      /* cards */
+  --r2:7px;      /* controls */
+  --ctl:32px;    /* a control on a mouse */
+  --ctl-sm:28px;
+  --tap:44px;    /* a control under a finger (every coarse pointer) */
+  --tab:64px;    /* the phone tab bar */
+  --rail:232px;  /* the side rail */
+
+  color-scheme:light;
+}
+/* dark: KeyProof's dark palette */
+:root[data-theme="dark"]{
+  --bg:#0a0a0c; --side:#0d0d10; --panel:#121216; --panel2:#1a1a1e; --hover:#202025;
+  --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.11); --line3:rgba(255,255,255,.2);
+  --text:#e4e4e8; --dim:#9a9aa3; --faint:#8a8a93;
+  --accent:#e4e4e8; --accent-hover:#ffffff; --accent-ink:#0a0a0c; --accent-soft:rgba(228,228,232,.16);
+  --link:#e4e4e8;
+  --ok:#52b788; --ok-bg:rgba(82,183,136,.08); --ok-line:rgba(82,183,136,.4);
+  --warn:#c9a24b; --warn-bg:rgba(201,162,75,.07); --warn-line:rgba(201,162,75,.4);
+  --bad:#e4726a; --bad-bg:rgba(228,114,106,.08); --bad-line:rgba(228,114,106,.4);
+  --info:#93a9c9; --info-bg:rgba(147,169,201,.08); --info-line:rgba(147,169,201,.4);
+  --glass:rgba(10,10,12,.82); --glass-2:rgba(13,13,16,.94); --scrim:rgba(0,0,0,.55);
+  --shadow-1:none; --shadow-3:0 24px 80px rgba(0,0,0,.6);
+  --stage:#1a1b20; --stage-2:#0b0c0e; --swatch-edge:rgba(255,255,255,.38);
   color-scheme:dark;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --bg:#0a0a0c; --side:#0d0d10; --panel:#121216; --panel2:#1a1a1e; --hover:#202025;
+    --line:rgba(255,255,255,.07); --line2:rgba(255,255,255,.11); --line3:rgba(255,255,255,.2);
+    --text:#e4e4e8; --dim:#9a9aa3; --faint:#8a8a93;
+    --accent:#e4e4e8; --accent-hover:#ffffff; --accent-ink:#0a0a0c; --accent-soft:rgba(228,228,232,.16);
+    --link:#e4e4e8;
+    --ok:#52b788; --ok-bg:rgba(82,183,136,.08); --ok-line:rgba(82,183,136,.4);
+    --warn:#c9a24b; --warn-bg:rgba(201,162,75,.07); --warn-line:rgba(201,162,75,.4);
+    --bad:#e4726a; --bad-bg:rgba(228,114,106,.08); --bad-line:rgba(228,114,106,.4);
+    --info:#93a9c9; --info-bg:rgba(147,169,201,.08); --info-line:rgba(147,169,201,.4);
+    --glass:rgba(10,10,12,.82); --glass-2:rgba(13,13,16,.94); --scrim:rgba(0,0,0,.55);
+    --shadow-1:none; --shadow-3:0 24px 80px rgba(0,0,0,.6);
+    --stage:#1a1b20; --stage-2:#0b0c0e; --swatch-edge:rgba(255,255,255,.38);
+    color-scheme:dark;
+  }
 }

@@ -34,15 +34,15 @@ async function loadPrinter() {
         <div class="note">Spread <b>${m.range} mm</b> (lowest ${m.min}, highest ${m.max}): ${esc(m.verdict)}. Back of the bed at the top; red sits higher than the bed's average, blue lower, and pale means within a few hundredths of a millimetre.
         The U1 probes only the area it is about to print, so a small part shows a small mesh.</div>`;
     }
-    const COL = {heater_bed: "#f0bf4c", extruder: "#e2dedb", extruder1: "#8a8d95", extruder2: "#eb5d5d", extruder3: "#5e9ef0", "temperature_sensor cavity": "#4cb782"};
+    const COL = {heater_bed: "var(--warn)", extruder: "var(--text)", extruder1: "var(--faint)", extruder2: "var(--bad)", extruder3: "var(--info)", "temperature_sensor cavity": "var(--ok)"};   // tokens.css, so both themes read
     const NAME = {heater_bed: "Bed", extruder: "T0", extruder1: "T1", extruder2: "T2", extruder3: "T3", "temperature_sensor cavity": "Chamber"};
     const series = Object.entries(h.temps).filter(([, v]) => (v.temperatures || []).length);
     const top = Math.max(60, ...series.flatMap(([, v]) => v.temperatures)) * 1.05, W = 600, H = 150;
     const line = vals => vals.map((v, i) => `${(i / Math.max(vals.length - 1, 1) * W).toFixed(1)},${(H - v / top * H).toFixed(1)}`).join(" ");
     $("#tempBox").innerHTML = `<svg class="tchart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="Temperatures over the last 20 minutes">
-        ${[50, 100, 150, 200, 250].filter(g => g < top).map(g => `<line x1="0" x2="${W}" y1="${H - g / top * H}" y2="${H - g / top * H}" stroke="rgba(255,255,255,.06)"/>`).join("")}
-        ${series.map(([k, v]) => `<polyline fill="none" stroke="${COL[k] || "#aaa"}" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${line(v.temperatures)}"/>`).join("")}</svg>
-      <div class="tlegend">${series.map(([k, v]) => `<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${COL[k] || "#aaa"};margin-right:5px"></i>${NAME[k] || esc(k)} <b>${Math.round(v.temperatures.at(-1))}°</b>${v.targets && v.targets.at(-1) ? ` / ${Math.round(v.targets.at(-1))}°` : ""}</span>`).join("")}</div>`;
+        ${[50, 100, 150, 200, 250].filter(g => g < top).map(g => `<line x1="0" x2="${W}" y1="${H - g / top * H}" y2="${H - g / top * H}" style="stroke:var(--line)"/>`).join("")}
+        ${series.map(([k, v]) => `<polyline fill="none" style="stroke:${COL[k] || "var(--dim)"}" stroke-width="1.6" vector-effect="non-scaling-stroke" points="${line(v.temperatures)}"/>`).join("")}</svg>
+      <div class="tlegend">${series.map(([k, v]) => `<span><i style="display:inline-block;width:9px;height:9px;border-radius:2px;background:${COL[k] || "var(--dim)"};margin-right:5px"></i>${NAME[k] || esc(k)} <b>${Math.round(v.temperatures.at(-1))}°</b>${v.targets && v.targets.at(-1) ? ` / ${Math.round(v.targets.at(-1))}°` : ""}</span>`).join("")}</div>`;
   }).catch(e => { $("#meshBox").textContent = $("#tempBox").textContent = "Could not read the printer: " + e.message; });
   api("/api/spoolman").then(r => {
     $("#spoolCard").hidden = !r.spools.length && !!r.note; if ($("#spoolCard").hidden) return;   // no Spoolman here: a setup note meant nothing to the family
@@ -260,7 +260,7 @@ function sampleLive(s) {
   if (!rows.length) return;   // each line spans the full width over what it has (the note says how many minutes): a fixed 10-min axis left a 20 px stub on a phone
   $("#liveBox").innerHTML = rows.map(([k, a]) => { const lo = Math.min(...a), hi = Math.max(...a), span = hi - lo || 1;
     const pts = a.map((v, i) => `${(i / (a.length - 1) * 300).toFixed(1)},${(26 - (v - lo) / span * 24).toFixed(1)}`).join(" ");
-    return `<div class="spark"><span>${k}</span><svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--accent,#5e6ad2)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/></svg><b>${a.at(-1).toFixed(k.includes("°") ? 0 : 1)}</b></div>`; }).join("")
+    return `<div class="spark"><span>${k}</span><svg viewBox="0 0 300 28" preserveAspectRatio="none" aria-hidden="true"><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" vector-effect="non-scaling-stroke" points="${pts}"/></svg><b>${a.at(-1).toFixed(k.includes("°") ? 0 : 1)}</b></div>`; }).join("")
     + (mins => `<p class="note" style="margin:6px 0 0">${mins ? `The last ${mins} min` : "Since you opened this page"}; the lines fill while it stays open.</p>`)(Math.round(Math.min(...rows.map(([, a]) => a.length)) * 2.5 / 60));
 }
 setInterval(() => { if (!document.hidden && tab === "printer" && $("#conCard").open) loadConsole(); }, 3000);

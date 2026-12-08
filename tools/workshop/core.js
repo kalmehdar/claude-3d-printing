@@ -56,6 +56,15 @@ function go(t) {
 }
 document.querySelectorAll(".tabbtn").forEach(b => b.onclick = () => go(b.dataset.tab));
 
+/* ---------- light or dark: follows the device unless someone picks one (tokens.css) ---------- */
+function setTheme(t) {
+  if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  try { if (t) localStorage.setItem("workshop-theme", t); else localStorage.removeItem("workshop-theme"); } catch (e) {}
+  const b = $("#themeBtn"); if (b) b.textContent = {light: "Light", dark: "Dark"}[t] || "Auto";
+}
+setTheme(document.documentElement.dataset.theme || "");
+$("#themeBtn").onclick = () => setTheme({"": "light", light: "dark", dark: ""}[document.documentElement.dataset.theme || ""]);
+
 /* ---------- command menu and shortcuts ---------- */
 const focusOn = (t, sel) => { go(t); setTimeout(() => { const el = $(sel); if (el) el.focus(); }, 50); };
 const COMMANDS = [
@@ -69,6 +78,8 @@ const COMMANDS = [
   ["Do", "Light on or off", "L", () => $("#lightBtn").click()],
   ["Do", "Camera full screen", "", () => { go("now"); $("#camFull").click(); }],
   ["Do", "Change who I am", "", () => askWho(true)],
+  ["Look", "Light", "", () => setTheme("light")], ["Look", "Dark", "", () => setTheme("dark")],
+  ["Look", "Follow this device", "", () => setTheme("")],
   ["Help", "Keyboard shortcuts", "?", () => showKeys()],
 ];
 const cmdk = $("#cmdk"), cmdkIn = $("#cmdkIn"), cmdkList = $("#cmdkList");

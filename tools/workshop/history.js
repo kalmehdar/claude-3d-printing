@@ -28,7 +28,7 @@ async function loadHistory() {
         meta: [new Date(j.start_time * 1000).toLocaleTimeString("en-GB", {hour: "2-digit", minute: "2-digit"}), ...(j.status === "in_progress" ? ["printing now"] : r.drying ? ["dried " + hm(j.total_duration)] : [hm(j.print_duration), r.total_g ? `<span title="${esc(gs.map(([k, g]) => `${k} ${g} g`).join(", "))}">${Math.round(r.total_g)} g</span>` : (j.filament_used / 1000).toFixed(1) + " m", histCost(j)]),
                shot ? `<i class="mini" style="background-image:url('${shot}');background-size:cover"></i>` : j.metadata && thumbUrl(j.filename, j.metadata) ? `<i class="mini" style="background-image:url('${thumbUrl(j.filename, j.metadata)}')"></i>` : ""],
         panel: (shot ? `<img src="${shot}" alt="The finished part on the bed" style="width:100%;border-radius:8px;display:block;margin-bottom:12px">`
-                : j.metadata && thumbUrl(j.filename, j.metadata) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, j.metadata)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "")
+                : j.metadata && thumbUrl(j.filename, j.metadata) ? `<div class="pimg" style="background-image:url('${thumbUrl(j.filename, j.metadata)}'),radial-gradient(circle at 50% 40%,var(--stage),var(--stage-2) 75%)"></div>` : "")
           + pkv([["Result", esc(r.result ? {done: "finished", printing: "printing now", cancelled: "cancelled", error: "stopped with an error"}[r.result] || r.result : j.status.replace("_", " "))], ["What went wrong", esc(r.why || "")], ["Started by", esc(r.who || "")], ["Started", day(j.start_time)],
           ["Finished", j.end_time && j.status !== "in_progress" ? day(j.end_time) : ""], [r.drying ? "Dried for" : "Printing time", j.status === "in_progress" ? "printing now" : hm(r.drying ? j.total_duration : j.print_duration)],
           ["Overall", j.status === "in_progress" ? "" : hm(j.total_duration)], ["Slicer said", j.metadata?.estimated_time ? hm(j.metadata.estimated_time) : ""],
@@ -98,7 +98,7 @@ async function loadCalibration() {
   const sel = $("#calTest"); if (!sel.options.length) sel.innerHTML = Object.keys(r.tests).map(t => `<option value="${t}">${CAL_WORDS[t] || t}</option>`).join("");
   if (!$("#calFil").value && S.status) { const tc = S.status.print_task_config || {}; if (tc.filament_type) $("#calFil").value = [(tc.filament_vendor || [])[0], tc.filament_type[0]].filter(v => v && v !== "NONE").join(" "); }
   $("#calList").innerHTML = r.results.length ? r.results.map((x, i) => issue({icon: "done", id: "C-" + (r.results.length - i),
-      panel: (x.photo ? `<div class="pimg" style="background-image:url('${esc(x.photo)}'),radial-gradient(circle at 50% 40%,#25272d,#121316 75%)"></div>` : "") + pkv([["Test", esc(CAL_WORDS[x.test] || x.test)], ["Value", esc(x.value)], ["Setting", esc(x.key || "")],
+      panel: (x.photo ? `<div class="pimg" style="background-image:url('${esc(x.photo)}'),radial-gradient(circle at 50% 40%,var(--stage),var(--stage-2) 75%)"></div>` : "") + pkv([["Test", esc(CAL_WORDS[x.test] || x.test)], ["Value", esc(x.value)], ["Setting", esc(x.key || "")],
         ["Filament", esc(x.filament || "")], ["Recorded by", esc(x.who)], ["When", day(x.t)]]) + (x.note ? `<div class="pnote">${esc(x.note)}</div>` : ""),
       title: `${esc(CAL_WORDS[x.test] || x.test)}: ${esc(x.value)}`, detail: [x.key, x.note].filter(Boolean).map(esc).join(" · "),
       meta: [esc(x.filament || ""), esc(x.who), short(x.t), x.photo ? `<i class="mini" style="background-image:url('${esc(x.photo)}')"></i>` : ""]})).join("")
