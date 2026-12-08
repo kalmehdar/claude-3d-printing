@@ -23,7 +23,7 @@ w.DOCTOR = tempfile.mkdtemp()
 w.PHOTO_LOG = os.path.join(w.DOCTOR, "none.jsonl")
 
 
-def ask(content, schema, effort="low", max_tokens=4000):
+def ask(content, schema, effort="low", max_tokens=4000, **kw):
     asked.append(content)
     done.set()
     return {"diagnosis": "Loose strands round the left foot: the part lifted.", "causes": ["adhesion"],

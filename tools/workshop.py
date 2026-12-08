@@ -1455,6 +1455,66 @@ PHOTO_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["v
                                "confidence": {"type": "number"}, "reason": {"type": "string"}}}
 
 
+# The family's monthly Claude budget (Khalid, 8 Dec 2026: $100 of the shared $500, capped in code). Every call is written
+# to a ledger with its tokens; past the cap Workshop makes no more calls until the 1st (the photo watch and the print
+# doctor skip quietly, the page says so). Prices per million tokens (input, output), as the lab's ledger prices them.
+API_LEDGER_DIR = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "api-spend")
+API_PRICES = {"claude-opus-5-5": (4.0, 20.0), "claude-sonnet-5-5": (2.0, 10.0), "claude-haiku-5-5": (0.1, 0.5)}
+
+
+class BudgetReached(OSError):
+    pass
+
+
+def api_ledger_file(month=None):
+    return os.path.join(API_LEDGER_DIR, (month or time.strftime("%Y-%m")) + ".jsonl")
+
+
+def api_cost(model, tin, tout):
+    pin, pout = API_PRICES.get(model, (10.0, 50.0))   # an unknown model is priced high, never free
+    return ((tin or 0) * pin + (tout or 0) * pout) / 1e6
+
+
+def api_spend(month=None):
+    """{"usd", "calls", "by_job": {job: usd}} for a month (this one by default), from the ledger."""
+    out = {"usd": 0.0, "calls": 0, "by_job": {}}
+    try:
+        lines = open(api_ledger_file(month), encoding="utf-8").read().splitlines()
+    except OSError:
+        return out
+    for x in lines:
+        try:
+            d = json.loads(x)
+        except ValueError:
+            continue
+        c = api_cost(d.get("model"), d.get("in"), d.get("out"))
+        out["usd"] += c
+        out["calls"] += 1
+        out["by_job"][d.get("job") or "?"] = out["by_job"].get(d.get("job") or "?", 0.0) + c
+    out["usd"] = round(out["usd"], 4)
+    out["by_job"] = {k: round(v, 4) for k, v in out["by_job"].items()}
+    return out
+
+
+def api_budget_check():
+    """Raises BudgetReached once this month's ledger is at the cap (--api-cap / WORKSHOP_API_CAP; none set: no cap)."""
+    cap = CFG.get("api_cap")
+    if cap:
+        spent = api_spend()["usd"]
+        if spent >= cap:
+            raise BudgetReached(f"the monthly Claude budget is used (${spent:.2f} of ${cap:g}); checks resume on the 1st")
+
+
+def api_record(job, model, usage):
+    try:
+        os.makedirs(API_LEDGER_DIR, exist_ok=True)
+        with open(api_ledger_file(), "a", encoding="utf-8") as f:
+            f.write(json.dumps({"at": time.time(), "job": job, "model": model, "in": (usage or {}).get("input_tokens") or 0,
+                                "out": (usage or {}).get("output_tokens") or 0}) + "\n")
+    except OSError:
+        pass
+
+
 def api_keys():
     """Claude API keys for automated work, in order: ANTHROPIC_API_KEY, then anthropic-key, anthropic-key-2 ... beside it,
     each a file only this user can read (one readable by others is skipped, never used). Never logged or shown."""
@@ -1490,12 +1550,13 @@ been dragged, lifted or left out? A first layer is thin and the camera sees it e
 or line has clearly lifted, moved or is missing; anything you cannot see clearly is ok with lower confidence."""
 
 
-def ask_claude(content, schema, effort="low", max_tokens=4000):
+def ask_claude(content, schema, effort="low", max_tokens=4000, job="workshop"):
     """One Claude API call with structured output; returns the parsed JSON plus usage. Next key on 401/403/429/529.
-    Raises OSError (no answer) or ValueError (no verdict)."""
+    Raises OSError (no answer, or BudgetReached) or ValueError (no verdict). Every answered call goes in the ledger."""
     keys = api_keys()
     if not keys:
         raise ValueError("no API key")
+    api_budget_check()
     body = {"model": PHOTO_MODEL, "max_tokens": max_tokens, "fallbacks": "default",
             "output_config": {"effort": effort, "format": {"type": "json_schema", "schema": schema}},
             "messages": [{"role": "user", "content": content}]}
@@ -1514,6 +1575,7 @@ def ask_claude(content, schema, effort="low", max_tokens=4000):
                 break
     if res is None:
         raise OSError(last or "Claude API: no answer")
+    api_record(job, PHOTO_MODEL, res.get("usage"))
     if res.get("stop_reason") != "end_turn":
         raise ValueError(f"no answer (stop_reason {res.get('stop_reason')})")
     v = json.loads(next(b["text"] for b in res["content"] if b.get("type") == "text"))
@@ -1531,6 +1593,7 @@ def look_at_photo(jpg, layer, plan=None, prompt=None, schema=None, before=None):
     keys = api_keys()
     if not keys:
         raise ValueError("no API key")
+    api_budget_check()
     body = {"model": PHOTO_MODEL, "max_tokens": 2000, "fallbacks": "default",
             "output_config": {"effort": "low", "format": {"type": "json_schema", "schema": schema or PHOTO_SCHEMA}},
             "messages": [{"role": "user", "content": [
@@ -1555,6 +1618,7 @@ def look_at_photo(jpg, layer, plan=None, prompt=None, schema=None, before=None):
                 break
     if res is None:
         raise OSError(last or "Claude API: no answer")
+    api_record("photo-watch", PHOTO_MODEL, res.get("usage"))
     if res.get("stop_reason") != "end_turn":
         raise ValueError(f"no verdict (stop_reason {res.get('stop_reason')})")
     text = next(b["text"] for b in res["content"] if b.get("type") == "text")
@@ -1729,7 +1793,7 @@ def print_doctor(file, reason, photos=8, now=False):
     content.append({"type": "text", "text": DOCTOR_PROMPT.format(reason=reason, settings=settings or "(none found)", notes="\n".join(notes[-12:]) or "(none)")})
     row = {"t": time.time(), "file": file, "reason": reason, "photos": [os.path.basename(p) for p in shots]}
     try:
-        row.update(ask_claude(content, DOCTOR_SCHEMA, effort="medium"))
+        row.update(ask_claude(content, DOCTOR_SCHEMA, effort="medium", job="print-doctor"))
         record("print doctor: " + row["diagnosis"][:120], file, who="Claude")
         printer.push("Print doctor: " + os.path.basename(file), row["diagnosis"][:300] + (" Try: " + "; ".join(f'{c["setting"]} {c["now"]} to {c["suggested"]}' for c in row["changes"][:3]) if row["changes"] else ""),
                      "warn", click=CFG.get("url"))
@@ -4353,7 +4417,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         tok["checks"] += 1
                         tok["input_tokens"] += d["usage"].get("input_tokens") or 0
                         tok["output_tokens"] += d["usage"].get("output_tokens") or 0
-            return self.send(200, {"model": PHOTO_MODEL, **tok})
+            sp = api_spend()
+            return self.send(200, {"model": PHOTO_MODEL, **tok, "month_usd": sp["usd"], "month_calls": sp["calls"],
+                                   "by_job": sp["by_job"], "cap_usd": CFG.get("api_cap")})
         if p == "/api/photo-checks":   # the photo watch's recent verdicts, newest first (no photos, no keys)
             rows = []
             try:
@@ -4614,6 +4680,9 @@ def main():
     ap.add_argument("--shelf", default=os.environ.get("WORKSHOP_SHELF"),
                     help="the family shelf (or WORKSHOP_SHELF): a JSON list of {title, file, note}, tried and tested prints "
                          "anyone can ask for, shown first on Designs")
+    ap.add_argument("--api-cap", type=float, default=float(os.environ.get("WORKSHOP_API_CAP") or 0),
+                    help="monthly Claude API budget in dollars (or WORKSHOP_API_CAP); past it Workshop makes no calls until "
+                         "the 1st. 0 means no cap")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not a.printer:
@@ -4621,6 +4690,7 @@ def main():
     benches = [os.path.realpath(os.path.expanduser(b)) for b in (a.bench or [os.path.join(REPO, "examples", "bench.json")])]
     CFG["people"] = [n.strip()[:24] for n in a.people.split(",") if n.strip()][:12]
     CFG["shelf"] = a.shelf and os.path.expanduser(a.shelf)
+    CFG["api_cap"] = a.api_cap if a.api_cap and a.api_cap > 0 else None
     CFG.update(config_backup=a.config_backup and os.path.expanduser(a.config_backup), print_log=a.print_log and os.path.expanduser(a.print_log), register=a.register and os.path.expanduser(a.register), url=f"http://{a.bind if a.bind != '0.0.0.0' else lan_ip()}:{a.port}/", printer=a.printer, moonraker=f"http://{a.printer}:{a.moonraker_port}", camera=a.camera, benches=benches,
                profile=a.profile, verbose=a.verbose, allow_hosts=[h.lower() for h in a.allow_host], live_relay=a.live_relay, bed=json.load(open(benches[0], encoding="utf-8")).get("bed", 256))
     import threading

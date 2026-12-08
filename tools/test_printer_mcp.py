@@ -276,7 +276,7 @@ with tempfile.TemporaryDirectory() as d:
     workshop.last_layer_photo = lambda f, frames=None: os.path.join(run, "x-layer15.jpg")
     printer.fetch = lambda path, tail=None, timeout=30: b"G1 X1\n; retraction_speed = 30\n; nozzle_temperature = 250\n; post_process = rm -rf\n"
     sent = []
-    workshop.ask_claude = lambda content, schema, effort="low", max_tokens=4000: (sent.append(content), {"diagnosis": "strings", "causes": ["hot"], "changes": [{"setting": "nozzle_temperature", "now": "250", "suggested": "245", "why": "less ooze"}], "next_step": "retraction tower"})[1]
+    workshop.ask_claude = lambda content, schema, effort="low", max_tokens=4000, job="workshop": (sent.append(content), {"diagnosis": "strings", "causes": ["hot"], "changes": [{"setting": "nozzle_temperature", "now": "250", "suggested": "245", "why": "less ooze"}], "next_step": "retraction tower"})[1]
     r = real_doctor("s.gcode", "the photo watch paused it")
     text = sent[0][-1]["text"]
     assert r["diagnosis"] == "strings" and len(sent[0]) == 4 and "retraction_speed = 30" in text and "post_process" not in text, text

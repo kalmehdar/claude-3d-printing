@@ -19,7 +19,19 @@ function renderMaint() {
 }
 $("#maintList").addEventListener("click", async e => { const b = e.target.closest("[data-maint]"); if (!b) return;
   try { S.maint = await post("/api/maintenance", {task: b.dataset.maint}); toast("Marked done"); renderMaint(); render(); } catch (err) { toast(err.message, true); } });
+// Claude's photo checks and print doctor this month against the family's budget (8 Dec 2026)
+async function loadAiSpend() {
+  try {
+    const u = await api("/api/claude-usage?days=31"), el = $("#aiSpend");
+    if (u.month_usd == null) return;
+    const used = "$" + u.month_usd.toFixed(2), cap = u.cap_usd ? " of the $" + u.cap_usd + " budget" : "";
+    el.textContent = "Claude's photo checks and print doctor this month: " + used + cap
+      + (u.cap_usd && u.month_usd >= u.cap_usd ? ". The budget is used, so the checks are off until the 1st." : ".");
+    el.hidden = false;
+  } catch (e) {}
+}
 async function loadPrinter() {
+  loadAiSpend();
   renderMaint();
   api("/api/health").then(h => {
     const m = h.mesh;
