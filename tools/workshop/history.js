@@ -129,9 +129,10 @@ function whySheet(jobId, file) {
 }
 
 // a print started at the printer's screen or in Fluidd has no name; one tap adds it so the months and the recap count it (Khalid, 30 Nov)
-function printWhoSheet(jobId, file) {
+async function printWhoSheet(jobId, file) {
+  const list = await people();
   const b = openSheet("Who printed this?", `<p class="note">${esc(file.replace(/\.gcode$/i, ""))} was started at the printer or in Fluidd, so no name was logged.</p>
-    <div class="actions"><button class="btn" data-pw="Khalid">Khalid</button><button class="btn" data-pw="Mohamed">Mohamed</button></div>
+    ${list.length ? `<div class="actions names">${nameButtons(list, "data-pw")}</div>` : ""}
     <div class="field" style="margin-top:12px"><label for="pwOther">Someone else</label><input id="pwOther" maxlength="24"></div>
     <div class="actions"><button class="btn primary" id="pwSave">Save</button></div>`);
   const save = async n => { n = (n || "").trim(); if (!n) return;

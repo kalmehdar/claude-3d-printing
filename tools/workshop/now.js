@@ -56,6 +56,11 @@ function render() {
   if (ps.filename && !S.meta[ps.filename] && S.metaWant !== ps.filename) { S.metaWant = ps.filename; ensureMeta([ps.filename]).then(render); }
   const est = (S.meta[ps.filename] || {}).estimated_time;
   $("#jobFile").textContent = (ps.filename || "Nothing printing").replace(/\.gcode$/i, ""); $("#jobFile").title = ps.filename || "";
+  // free and nothing to collect: say so and offer the two things a person usually wants, not a card of dashes (8 Dec)
+  const cleared = S.bed && S.bed.state === "clear";   // a finished part taken off counts as free too
+  const free = !active && (cleared || !["complete", "error", "cancelled"].includes(ps.state)) && !(S.bed && S.bed.state === "part waiting");
+  $("#jIdle").hidden = !free; $("#jobCard").classList.toggle("free", free);
+  if (free) $("#jobFile").textContent = "Free";
   const pal = (s["gcode_macro SET_PRINT_STATS_INFO"] || {}).pause_at_layer || {};
   // tool changes done and left: offsets of each real head change in the file, against how far the printer has read it
   if (!active) S.tcFor = null;   // a new job reads the offsets again, even for the same file name re-sliced (review, 24 Nov)
@@ -371,3 +376,6 @@ $("#dryGo").onclick = async () => {
   try { const r = await post("/api/dry", {material: $("#dryMat").value, hours: +$("#dryHours").value}); await addToQueue(r.file); }
   catch (e) { toast(e.message, true); } finally { btn.disabled = false; }
 };
+
+$("#idleAsk").onclick = () => focusOn("queue", "#rqWhat");
+$("#idleReady").onclick = () => { $("#dState").value = "ready"; $("#dState").dispatchEvent(new Event("change")); go("designs"); };

@@ -1927,6 +1927,13 @@ REQUESTS = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing"
 _requests_lock = _threading.Lock()
 
 
+def request_push(title, text, level="info"):
+    """A phone push about a print request, in the background: a slow or missing ntfy never holds up the page."""
+    import threading
+    import printer
+    threading.Thread(target=printer.push, args=(title, text, level), kwargs={"click": CFG.get("url")}, daemon=True).start()
+
+
 def requests_(change=None, who="?"):
     """Print requests between two people: [{id, who, what, design, qty, colour, note, state, by, t}], newest first.
     change: {"what"...} adds one; {"id", "state": "taken" | "done" | "dropped"} moves one along. One at a time (a lock),
@@ -1949,6 +1956,8 @@ def _requests(change, who):
                 raise ValueError("state is open, taken, done or dropped")
             r.update(state=change["state"], by=who, t_state=time.time())
             record(f"request {change['state']}: {r['what']}", "", who=who)
+            if change["state"] == "done":   # the person who asked hears it is ready, on the household's printer alerts
+                request_push(f"Ready to collect: {r['what']}", f"For {r['who']}" + (f", printed by {who}" if who and who != "?" else "") + ".", "good")
         else:
             what = str(change.get("what", "")).strip()[:120]
             if not what:
@@ -1961,6 +1970,9 @@ def _requests(change, who):
                  "note": str(change.get("note", "")).strip()[:300], "state": "open", "by": "", "t": time.time()}
             rows.insert(0, r)
             record(f"asked for a print: {qty} x {what}" + (f" in {r['colour']}" if r["colour"] else ""), "", who=who)
+            # whoever runs the printer hears about it, so a family request does not wait for someone to open the page (8 Dec)
+            request_push(f"{who if who and who != '?' else 'Someone'} asked for a print", f"{qty} x {what}" + (f" in {r['colour']}" if r["colour"] else "")
+                         + (f". {r['note']}" if r["note"] else "") + ". It is in Queue, Requests.")
         os.makedirs(os.path.dirname(REQUESTS), exist_ok=True)
         json.dump(rows[:200], open(REQUESTS + ".part", "w"), indent=1)
         os.replace(REQUESTS + ".part", REQUESTS)
@@ -3671,7 +3683,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/api/start-status":   # a start that is loading heads first (it answered 202): the page and Claude follow it
             return self.send(200, start_status())
         if p == "/api/boot":   # cheap: the page asks every 30 s and reloads when Workshop restarted
-            return self.send(200, {"boot": BOOT})
+            return self.send(200, {"boot": BOOT, "people": CFG.get("people", [])})   # people: the who-are-you buttons
         if p == "/api/info":
             import orca
             try:
@@ -4260,11 +4272,15 @@ def main():
     ap.add_argument("--config-backup", help="a folder (e.g. almehdar's printer/u1-config) the printer's setup is copied into once a day while idle")
     ap.add_argument("--print-log", help="a print register (markdown table starting '| Date |', like registers/prints.md) to add a row to when a print ends")
     ap.add_argument("--preview", action="store_true", help="the page and API only: no watcher (photos, photo watch, print log, spools), so a second copy can be looked at safely")
+    ap.add_argument("--people", default=os.environ.get("WORKSHOP_PEOPLE", ""),
+                    help="first names offered as one-tap buttons for who is using the page, comma separated (or WORKSHOP_PEOPLE); "
+                         "anyone else types theirs")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not a.printer:
         sys.exit("give --printer <address> (or set PRINTER_HOST)")
     benches = [os.path.realpath(os.path.expanduser(b)) for b in (a.bench or [os.path.join(REPO, "examples", "bench.json")])]
+    CFG["people"] = [n.strip()[:24] for n in a.people.split(",") if n.strip()][:12]
     CFG.update(config_backup=a.config_backup and os.path.expanduser(a.config_backup), print_log=a.print_log and os.path.expanduser(a.print_log), register=a.register and os.path.expanduser(a.register), url=f"http://{a.bind if a.bind != '0.0.0.0' else lan_ip()}:{a.port}/", printer=a.printer, moonraker=f"http://{a.printer}:{a.moonraker_port}", camera=a.camera, benches=benches,
                profile=a.profile, verbose=a.verbose, allow_hosts=[h.lower() for h in a.allow_host], live_relay=a.live_relay, bed=json.load(open(benches[0], encoding="utf-8")).get("bed", 256))
     import threading
