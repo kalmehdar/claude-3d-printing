@@ -660,7 +660,8 @@ def load(which):
     if not t or "filament_exist" not in t:
         sys.exit("this printer does not report its heads' filament (load is for the Snapmaker U1)")
     n = len(t["filament_exist"])
-    heads = [i for i in range(n) if channel_state(i) == "preload_finish"] if which == "all" else [int(which.upper().lstrip("T"))]
+    # "T1,T3" loads both in one feed batch (Workshop's start loads every parked head a file uses, 8 Dec 2026)
+    heads = [i for i in range(n) if channel_state(i) == "preload_finish"] if which == "all" else         [int(h.strip().upper().lstrip("T")) for h in which.split(",")]
     for i in heads:
         if not 0 <= i < n:
             sys.exit(f"no head T{i}: this printer has T0 to T{n - 1}")
