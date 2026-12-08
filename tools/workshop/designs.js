@@ -17,7 +17,35 @@ document.addEventListener("click", e => { const a = e.target.closest("[data-shel
 let dPrefsRead = false;
 ["dBench", "dState", "dGroup"].forEach(id => document.getElementById(id)?.addEventListener("change", () => {
   try { localStorage.setItem("workshop-dfilters", JSON.stringify(Object.fromEntries(["dBench", "dState", "dGroup"].map(k => [k, $("#" + k).value])))); } catch (e) {} }));
+// The family shelf (Khalid, 8 Dec 2026): a few tried and tested prints with a real photo each. Anyone can ask for one;
+// whoever is at the printer can print it, through the same bed check as every start.
+let FAMSHELF = null, famGallery = [];
+async function loadFamShelf() {
+  const box = $("#famShelf");
+  if (!FAMSHELF) { try { FAMSHELF = (await api("/api/shelf")).items || []; } catch (e) { FAMSHELF = []; } }
+  if (!FAMSHELF.length) { box.hidden = true; return; }
+  try { famGallery = await api("/api/gallery"); } catch (e) { famGallery = []; }
+  await ensureMeta(FAMSHELF.map(i => i.file).filter(Boolean));
+  const card = (i, n) => {
+    const ph = famGallery.find(g => g.file === i.file), m = (i.file && S.meta[i.file]) || {}, ready = m.estimated_time != null;
+    const facts = ready ? [hm(m.estimated_time), m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : ""].filter(Boolean).join(" · ") : "Made to order";
+    return `<div class="famcard">${ph ? `<div class="fimg"><img loading="lazy" src="/gallery-photo/${enc(ph.photo)}" alt="${esc(i.title)}, as it came off the printer"></div>` : `<div class="fimg none">No photo yet</div>`}
+      <div class="fbody"><b>${esc(i.title)}</b>${i.note ? `<span class="note">${esc(i.note)}</span>` : ""}<span class="facts">${esc(facts)}</span>
+      <div class="actions"><button class="btn primary sm" data-fask="${n}">Ask for it</button>${ready ? `<button class="btn sm" data-fprint="${n}">Print</button>` : ""}</div></div></div>`;
+  };
+  box.innerHTML = `<div class="chead"><h2>Family shelf</h2><span class="note">Tried and tested. Ask for one, or print it if you are at the printer.</span></div>
+    <div class="famgrid">${FAMSHELF.map(card).join("")}</div>`;
+  box.hidden = false;
+}
+$("#famShelf").addEventListener("click", async e => {
+  const a = e.target.closest("[data-fask]"), p = e.target.closest("[data-fprint]");
+  if (a) { const i = FAMSHELF[+a.dataset.fask];
+    try { await post("/api/requests", {what: i.title, qty: 1, colour: "", note: "From the family shelf" + (i.file ? ` (${i.file})` : "")});
+      toast(`Asked for ${i.title}. Whoever is home will start it.`); loadRequests(); } catch (err) { toast(err.message, true); } }
+  if (p) bedCheck(FAMSHELF[+p.dataset.fprint].file, false);
+});
 async function loadDesigns() {
+  loadFamShelf();
   if (!DESIGNS) { try { DESIGNS = await api("/api/designs"); S.info = await api("/api/info"); } catch (e) { return toast(e.message, true); } }
   $("#dIntro").textContent = `${DESIGNS.designs.length} designs · times and grams are real ${DESIGNS.printer_label} slicer numbers where sliced`;
   const sel = $("#dBench"); if (!sel.options.length) sel.innerHTML = `<option value="">All</option>` + DESIGNS.benches.map((b, i) => `<option value="${i}">${esc(b)}</option>`).join("");

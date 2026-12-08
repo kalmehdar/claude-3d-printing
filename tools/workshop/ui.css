@@ -364,3 +364,15 @@ ol.steps{margin:0 0 4px;padding-left:20px}ol.steps li{margin:0 0 6px}
 .bedz-steps .btn{flex:1 1 0;min-width:72px}
 .bedz-go{display:flex;gap:8px;margin-top:10px}.bedz-go input{flex:1;min-width:0;height:var(--ctl);border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 10px}
 @media (pointer:coarse){.bedz-go input{height:var(--tap);font-size:16px}}
+/* family shelf (8 Dec): photo cards, first on Designs */
+.famshelf{margin-bottom:14px;scroll-margin-top:64px}
+.famgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:12px}
+.famcard{border:1px solid var(--line);border-radius:var(--r);overflow:hidden;background:var(--panel);display:flex;flex-direction:column}
+.famcard .fimg{aspect-ratio:4/3;overflow:hidden;background:var(--stage-2)}
+.famcard .fimg img{width:100%;height:100%;object-fit:cover;transform:scale(1.7);transform-origin:50% 62%}
+.famcard .fimg.none{display:grid;place-items:center;color:var(--faint);font-size:var(--fs-sm);background:var(--panel2)}
+.famcard .fbody{padding:10px 12px 12px;display:flex;flex-direction:column;gap:3px;flex:1}
+.famcard .fbody .note{color:var(--dim);font-size:var(--fs-sm)}
+.famcard .facts{font-size:var(--fs-sm);color:var(--faint);font-variant-numeric:tabular-nums}
+.famcard .actions{margin-top:auto;padding-top:8px}
+@media (max-width:520px){.famgrid{grid-template-columns:1fr 1fr;gap:8px}.famcard .actions .btn{flex:1}}

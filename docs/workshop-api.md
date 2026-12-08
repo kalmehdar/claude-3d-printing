@@ -44,6 +44,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |
 | `/api/bed-z` | where the bed is (`z`, `source`: homed, remembered or null) and how far it may go (`min` closest to the head, `max`) |
+| `/api/shelf` | the family shelf from `--shelf`: `{"items": [{title, file, note}]}`, tried and tested prints anyone can ask for (`file` empty when it can only be asked for) |
 
 ## Doing
 
