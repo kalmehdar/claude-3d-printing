@@ -43,11 +43,13 @@ MCP's start tool asks for it and checks the camera.
 | `/api/requests` | print requests between the two of you |
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |
+| `/api/bed-z` | where the bed is (`z`, `source`: homed, remembered or null) and how far it may go (`min` closest to the head, `max`) |
 
 ## Doing
 
 | POST | Body | What it does |
 | --- | --- | --- |
+| `/api/bed-z` | `{z_mm}` or `{by_mm}` (minus is up, towards the head), optional `tallest_mm` | moves the bed WITHOUT homing, from the homed or remembered Z; Z only, idle only; never closer than 20 mm over the last print unless the bed was cleared, never past Z 250; motors off again when unhomed |
 | `/moonraker/printer/gcode/script?script=CMD` | none | one G-code command, behind the guard (refused mid-print unless light or speed) |
 | `/moonraker/printer/print/start?filename=F` | none | start a file; refused if its heads are not loaded or a job runs |
 | `/moonraker/printer/print/pause`, `.../resume`, `.../cancel` | none | pause, resume, cancel the whole print |

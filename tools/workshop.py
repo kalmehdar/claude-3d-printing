@@ -2868,6 +2868,61 @@ def lower_bed(z=200.0):
     return {"z": z, "moved": True}
 
 
+BED_FLOOR = 5   # the closest the bed comes to the head with nothing on the plate (mm of Z)
+
+
+def bed_height():
+    """Where the bed is and how sure Workshop is: {"z", "source": "homed" | "remembered" | None, "min", "max",
+    "tallest"}. min keeps VIEW_GAP over whatever may be on the plate (the last print's height unless the bed is clear)."""
+    with moonraker("GET", "/printer/objects/query?print_stats=state&toolhead=homed_axes,position", timeout=5) as r:
+        st = json.load(r)["result"]["status"]
+    homed = "z" in st["toolhead"].get("homed_axes", "")
+    z = st["toolhead"]["position"][2] if homed else known_z()
+    tallest = 0.0
+    if bed().get("state") != "clear":   # a part may still be on the plate
+        try:
+            with moonraker("GET", "/server/history/list?limit=1&order=desc", timeout=5) as r:
+                tallest = float(json.load(r)["result"]["jobs"][0].get("metadata", {}).get("object_height") or 0)
+        except (OSError, ValueError, KeyError, IndexError, TypeError):
+            tallest = 0.0
+    lo = round(max(BED_FLOOR, tallest + VIEW_GAP if tallest else BED_FLOOR), 1)
+    return {"z": None if z is None else round(float(z), 2), "source": ("homed" if homed else "remembered" if z is not None else None),
+            "min": lo, "max": LOWER_MAX, "tallest": tallest, "busy": st["print_stats"]["state"] in ("printing", "paused")}
+
+
+def move_bed(z=None, by=None, tallest=None):
+    """Move the bed up or down freely WITHOUT homing (Khalid, 8 Dec 2026: "control the z axis freely without having to
+    home it"). Same method as view_bed and lower_bed: from the homed Z, or else the remembered one (the bed only ever
+    sinks with the motors off, so the real bed ends at or below the target, never closer to the head). Z only, idle
+    only. Never closer than bed_height()["min"] (VIEW_GAP over the last print unless the bed is clear; tallest_mm
+    overrides), never past LOWER_MAX. Unhomed, the motors go off again after the move. Returns {"z", "moved", "source"}."""
+    h = bed_height()
+    if h["busy"]:
+        raise PermissionError("a job is running; the bed is where the print needs it")
+    if h["z"] is None:
+        raise ValueError("the bed's height is not known: home the printer once (Z homes downwards, away from the head)")
+    lo = h["min"]
+    if tallest is not None:
+        t = float(tallest)
+        if not 0 <= t <= 230:
+            raise ValueError("the tallest thing on the plate is 0 to 230 mm")
+        lo = round(max(BED_FLOOR, t + VIEW_GAP if t else BED_FLOOR), 1)
+    if (z is None) == (by is None):
+        raise ValueError("give z_mm (where to) or by_mm (how far: minus is up, towards the head)")
+    want = float(z) if z is not None else h["z"] + float(by)
+    if want != want:   # NaN
+        raise ValueError("z_mm is a number")
+    want = float(round(min(LOWER_MAX, max(lo, want)), 2))
+    if abs(want - h["z"]) < 0.05:
+        return {"z": h["z"], "moved": False, "source": h["source"], "min": lo, "max": LOWER_MAX}
+    cmds = (["G90", f"G1 Z{want} F900", "M400"] if h["source"] == "homed"
+            else [f"SET_KINEMATIC_POSITION Z={h['z']}", "G90", f"G1 Z{want} F900", "M400", "M84"])
+    for cmd in cmds:
+        moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+    remember_z(want)
+    return {"z": want, "moved": True, "source": h["source"], "min": lo, "max": LOWER_MAX}
+
+
 LIFT_MAX_PART = 190   # PRINT_END sends the bed to Z200 only when the last layer is under Z195
 
 
@@ -4180,6 +4235,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             except OSError as e:
                 return self.send(502, {"error": f"printer: {e}"})
             record("brought the bed up to the camera", f"Z {v['z']} mm" + (", homed first" if v["homed"] else ""), who=actor(self))
+            return self.send(200, v)
+        if p == "/api/bed-z":   # GET where the bed is; POST {z_mm | by_mm, tallest_mm?} moves it without homing
+            try:
+                if self.command != "POST":
+                    return self.send(200, bed_height())
+                req = json.loads(self.body() or b"{}")
+                req = req if isinstance(req, dict) else {}
+                v = move_bed(req.get("z_mm"), req.get("by_mm"), req.get("tallest_mm"))
+            except PermissionError as e:
+                return self.send(409, {"error": str(e)})
+            except (ValueError, TypeError) as e:
+                return self.send(400, {"error": str(e)})
+            except OSError as e:
+                return self.send(502, {"error": f"printer: {e}"})
+            if v["moved"]:
+                record("moved the bed without homing", f"Z {v['z']} mm", who=actor(self))
             return self.send(200, v)
         if p == "/api/lower-bed" and self.command == "POST":   # bed down without homing, from the remembered Z
             try:
