@@ -412,6 +412,41 @@ def actor(handler):
     return who or "someone"
 
 
+def client_ip(peer, forwarded):
+    """The visitor's own address: the direct peer, or, when the peer is a trusted proxy (Caddy), the last address that
+    proxy added to X-Forwarded-For. Caddy replaces what an untrusted client sends there, so the last hop is its own."""
+    if peer in CFG.get("trusted_proxies", ()) and forwarded:
+        return forwarded.split(",")[-1].strip()
+    return peer
+
+
+def is_away(ip):
+    """True for a visitor from away: an address in --remote-from (the tailnet, or the subnet router that carries it)."""
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return False
+    return any(a in n for n in CFG.get("remote_from", ()))
+
+
+AWAY_REFUSAL = "From away you can watch and ask for a print. Starting, stopping and moving the printer happen at the house."
+
+
+def away_allows(method, path, body):
+    """What a visitor from away may change: only asking for a print (a new request). Everything else that is not a GET
+    (start, pause, cancel, load, heat, move, upload, slice, the bed check, MCP calls) needs someone at the house, because a
+    print starts only after a person there says the bed is clear (Khalid, 8 Dec 2026: family tailnet seats)."""
+    if method in ("GET", "HEAD"):
+        return True
+    if method == "POST" and path == "/api/requests":   # exactly as route() matches it, no query string
+        try:
+            r = json.loads(body or b"{}")
+        except ValueError:
+            return False
+        return isinstance(r, dict) and not r.get("id")
+    return False
+
+
 def record(what, detail="", who="someone", via="Workshop"):
     import printer
     printer.record(what, detail, who=who, via=via)
@@ -3406,6 +3441,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(202, b"", "application/json")
         return self.send(200, replies if batch else replies[0], "application/json")
 
+    def away(self):
+        if not CFG.get("remote_from"):   # nobody is set up as away: every visitor is at the house
+            return False
+        peer = (getattr(self, "client_address", None) or ("",))[0]
+        return is_away(client_ip(peer, self.headers.get("X-Forwarded-For")))
+
     def allowed(self):
         """Refuse requests another web page could make: the Host must be an IP address, localhost or an --allow-host name
         (stops DNS rebinding), and anything but GET must carry the page's X-Workshop header and a same-origin Origin
@@ -3623,6 +3664,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         p = self.path
         if not self.allowed():
             return self.send(403, {"error": "refused: open Workshop by its address, not from another site"})
+        if self.command not in ("GET", "HEAD") and self.away() and not away_allows(self.command, p, self.body()):
+            return self.send(403, {"error": AWAY_REFUSAL, "away": True})
         if p in ("/icon-180.png", "/icon-512.png"):   # home-screen icon (phones: Share > Add to Home Screen)
             return self.send(200, open(os.path.join(TOOLS, "workshop" + p.replace("/icon", "-icon")), "rb").read(), "image/png")
         if p == "/manifest.webmanifest":
@@ -3683,7 +3726,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if p == "/api/start-status":   # a start that is loading heads first (it answered 202): the page and Claude follow it
             return self.send(200, start_status())
         if p == "/api/boot":   # cheap: the page asks every 30 s and reloads when Workshop restarted
-            return self.send(200, {"boot": BOOT, "people": CFG.get("people", [])})   # people: the who-are-you buttons
+            return self.send(200, {"boot": BOOT, "people": CFG.get("people", []), "away": self.away()})   # people: the who-are-you buttons
         if p == "/api/info":
             import orca
             try:
@@ -4275,12 +4318,20 @@ def main():
     ap.add_argument("--people", default=os.environ.get("WORKSHOP_PEOPLE", ""),
                     help="first names offered as one-tap buttons for who is using the page, comma separated (or WORKSHOP_PEOPLE); "
                          "anyone else types theirs")
+    ap.add_argument("--remote-from", action="append", default=[],
+                    help="an address or network whose visitors are away from home (repeat): the tailnet 100.64.0.0/10, and the "
+                         "subnet router's LAN address when it carries the tailnet. They can watch and ask for a print, "
+                         "nothing else")
+    ap.add_argument("--trusted-proxy", action="append", default=[],
+                    help="a proxy in front of Workshop (Caddy) whose X-Forwarded-For names the real visitor (repeat)")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not a.printer:
         sys.exit("give --printer <address> (or set PRINTER_HOST)")
     benches = [os.path.realpath(os.path.expanduser(b)) for b in (a.bench or [os.path.join(REPO, "examples", "bench.json")])]
     CFG["people"] = [n.strip()[:24] for n in a.people.split(",") if n.strip()][:12]
+    CFG["remote_from"] = [ipaddress.ip_network(n, strict=False) for n in a.remote_from]
+    CFG["trusted_proxies"] = set(a.trusted_proxy)
     CFG.update(config_backup=a.config_backup and os.path.expanduser(a.config_backup), print_log=a.print_log and os.path.expanduser(a.print_log), register=a.register and os.path.expanduser(a.register), url=f"http://{a.bind if a.bind != '0.0.0.0' else lan_ip()}:{a.port}/", printer=a.printer, moonraker=f"http://{a.printer}:{a.moonraker_port}", camera=a.camera, benches=benches,
                profile=a.profile, verbose=a.verbose, allow_hosts=[h.lower() for h in a.allow_host], live_relay=a.live_relay, bed=json.load(open(benches[0], encoding="utf-8")).get("bed", 256))
     import threading

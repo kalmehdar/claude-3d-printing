@@ -358,3 +358,7 @@ pre.console{background:var(--panel2);border:1px solid var(--line);border-radius:
 .top .btn.ask{background:var(--accent);color:var(--accent-ink);border-color:transparent}
 .actions.names .btn{min-width:88px}
 ol.steps{margin:0 0 4px;padding-left:20px}ol.steps li{margin:0 0 6px}
+/* away from home (8 Dec): asking still works; the start and move buttons would only be refused, so they step back */
+.awaynote{margin-bottom:12px;padding:12px 14px;background:var(--info-bg);border-color:var(--info-line)}
+body.away #jobActions .btn:not(.ghost),body.away .camrow #viewBed,body.away .camrow #lowerBed,body.away .camrow #lightBtn{display:none}
+body.away #idleReady{display:none}

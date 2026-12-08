@@ -20,6 +20,8 @@ loadAlerts(); loadActivity(); setInterval(() => { if (!document.hidden) { loadAl
 loadSpools(); loadBed(); setInterval(() => { if (!document.hidden) { loadSpools(); loadBed(); } }, 15000);
 loadAccuracy(); loadFrames(); setInterval(() => { if (!document.hidden && !$("#tab-now").hidden) loadFrames(); }, 30000);
 askWho(false);
+// a visitor from away (the family's tailnet seats) can watch and ask; Workshop refuses the rest, so say so up front
+api("/api/boot").then(b => { $("#awayCard").hidden = !b.away; document.body.classList.toggle("away", !!b.away); }).catch(() => {});
 camLoop(); loadLast();
 setInterval(() => api("/api/boot").then(b => { if (S.boot && b.boot !== S.boot) location.reload(); }).catch(() => {}), 30000);   // Workshop restarted: start clean
 go(location.hash.slice(1) in TITLES ? location.hash.slice(1) : "now");
