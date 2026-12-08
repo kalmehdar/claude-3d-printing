@@ -54,7 +54,14 @@ ALIASES = {
     "prime-tower": ("enable_prime_tower", "on or off (multi-colour prints)"),
     "prime-volume": ("prime_volume", "mm3 purged into the tower at each colour change"),
     "tower-width": ("prime_tower_width", "mm"),
+    # flushing a colour change into the part instead of the tower: only does anything with the prime tower on
+    "flush-infill": ("flush_into_infill", "on or off: purge colour changes into the infill (needs the prime tower)"),
+    "flush-objects": ("flush_into_objects", "on or off: purge colour changes into the objects (needs the prime tower)"),
+    "flush-support": ("flush_into_support", "on or off: purge colour changes into the supports (needs the prime tower)"),
 }
+# Every key above is a real OrcaSlicer setting, so it is taken even when a flattened profile leaves it out at its default
+# (the U1 profile has no brim_type or flush_into_*: brim=outer_only was refused as unknown, 8 Dec 2026).
+ALIAS_KEYS = {key for key, _ in ALIASES.values()}
 ONOFF = {"brim_type": ("auto_brim", "no_brim"), "ironing_type": ("top", "no ironing")}
 # The seam (Khalid, 26 Nov 2026, seam test round 2, cylinder 3, white PETG): aligned, stopping 10% short, a wipe before
 # the outer wall, and a 10-step scarf on the outer wall only. Round 1 picked "between 3 and 4, more 3"; round 2's 3 won.
@@ -272,7 +279,7 @@ def parse_sets(pairs, keys):
             sys.exit(f"--set takes name=value, not {p!r}")
         k, v = (s.strip() for s in p.split("=", 1))
         key = ALIASES.get(k.lower(), (k, ""))[0]
-        if key not in keys:
+        if key not in keys and key not in ALIAS_KEYS:
             near = difflib.get_close_matches(key, list(keys) + list(ALIASES), n=4)
             sys.exit(f"unknown setting {k!r}" + (f"; did you mean {', '.join(near)}?" if near else "; see `orca.py settings`"))
         on, off = ONOFF.get(key, ("1", "0"))   # brim=off must become no_brim, not 0 (OrcaSlicer ignores 0)
@@ -283,6 +290,23 @@ def parse_sets(pairs, keys):
         if key.endswith("_density") and not v.endswith("%"):
             v += "%"
         out[key] = v
+    return out
+
+
+def unapplied(gcode_text, wanted):
+    """The asked-for settings the G-code header says something else for: [(key, asked, got)]. A key the header leaves out
+    is not checked. Per-head settings come back as one value per head ("1,1,1,1")."""
+    def same(a, b):
+        a, b = a.strip().rstrip("%"), b.strip().rstrip("%")
+        try:
+            return float(a) == float(b)
+        except ValueError:
+            return a == b
+    out = []
+    for k, v in wanted.items():
+        m = re.search(r"^; %s = (.*)$" % re.escape(k), gcode_text, re.M)
+        if m and not all(same(x, v) for x in m.group(1).split(",")):
+            out.append((k, v, m.group(1).strip()))
     return out
 
 
@@ -608,7 +632,8 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
         if preset not in PRESETS:
             sys.exit(f"no preset {preset!r}: {', '.join(PRESETS)}")
         keys = set(machine) | set(process) | {k for d in fil_data for k in d}
-        overrides = {**PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **parse_sets(sets, keys | PRESET_KEYS)}
+        asked = parse_sets(sets, keys | PRESET_KEYS)
+        overrides = {**PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
         if overrides.get("alternate_extra_wall") == "1" and overrides.get("sparse_infill_pattern", process.get("sparse_infill_pattern")) == "lightning":
             overrides["alternate_extra_wall"] = "0"   # Orca: the extra wall breaks with lightning infill
             print("alternate extra wall turned off: it does not work with lightning infill", file=sys.stderr)
@@ -645,6 +670,11 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
             " Tree supports could not reach part of the model at these settings: slice with the standard or quality preset"
             " (24 Nov 2026: a painted X2D figure failed on figure, sliced on standard)." if "lost branch" in said
             else " (open the model in the app to see why)")}
+    one_colour = not re.search(r"^; total filament change = [1-9]", text, re.M)   # Orca drops the tower when nothing changes colour
+    lost = unapplied(text, {k: overrides[k] for k in asked if not (k == "enable_prime_tower" and one_colour)})
+    if gcode and lost:   # never hand back a print without a setting the caller asked for (flush_into_infill, 8 Dec 2026)
+        os.remove(gcode[0])
+        sys.exit("OrcaSlicer did not use " + ", ".join(f"{k}={v} (the G-code says {g})" for k, v, g in lost))
     if kept:
         s["model_colours"] = [{"colour": c, "head": f"T{h}"} for c, h in kept]
     s.update({"printer": machine.get("name", printer), "preset": preset, "materials": [d.get("name") for d in fil_data],

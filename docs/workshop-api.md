@@ -61,6 +61,8 @@ MCP's start tool asks for it and checks the camera.
 | `/api/requests` | `{"what": "...", "qty": 1, "colour": "..."}` or `{"id": 3, "state": "taken"}` | ask for a print, or move a request along |
 | `/api/calibration` | `{"test": "temperature", "value": "240", "filament": "...", "note": "..."}` | record a calibration result with a photo |
 
+Both slicing calls take settings as `set` (`&set=brim=outer_only&set=flush-infill=on` on upload-model): `infill`, `walls`, `supports`, `prime-tower`, `brim` (auto_brim, outer_only, no_brim), `brim-width` (mm), `flush-infill`, `flush-objects`, `flush-support` (on or off; they only act with the prime tower on, so on a multi-colour print), `layer`, `wall-speed`, `wall-accel`. OrcaSlicer's own name for one of these works too (`flush_into_infill=1`). Any other name or value is refused with a 400 before slicing, and a slice whose G-code does not carry a requested setting fails rather than reaching the printer.
+
 ## The same from the Claude app
 
 Add the `printer` MCP to your own Claude app with your name:
