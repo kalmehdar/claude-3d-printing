@@ -1942,29 +1942,62 @@ def dry_days(material):
     return next((d for k, d in DRY_DAYS.items() if m.startswith(k)), 14)
 
 
-def spool_mismatch(name, printer_type):
-    """The material Workshop's spool record names when the printer reports another ("PETG"), else "": a spool swapped on
-    the printer's screen without New spool leaves grams and open days counting the old one (29 Nov: T0/T1). Mirrors
-    spoolMismatch in workshop.html."""
+COLOUR_WORDS = {"white": "white", "black": "black", "grey": "grey", "gray": "grey", "silver": "grey", "red": "red",
+                "orange": "orange", "yellow": "yellow", "green": "green", "blue": "blue", "purple": "purple", "violet": "purple"}
+NEAR_COLOURS = {("grey", "black"), ("grey", "white"), ("orange", "red"), ("orange", "yellow"), ("blue", "purple")}   # a shade apart, not a swap
+
+
+def colour_word(rgba):
+    """The plain colour a printer-reported colour reads as ("E2DEDBFF" -> "white", "080A0DFF" -> "black"), else "".
+    Mirrors colourWord in workshop.html."""
+    import colorsys
+    try:
+        h, s, v = colorsys.rgb_to_hsv(*(int(str(rgba)[i:i + 2], 16) / 255 for i in (0, 2, 4)))
+    except ValueError:
+        return ""
+    if v < 0.25:
+        return "black"
+    if s < 0.15:
+        return "white" if v > 0.8 else "grey"
+    return next(w for top, w in ((15, "red"), (38, "orange"), (70, "yellow"), (165, "green"), (255, "blue"), (330, "purple"),
+                                 (361, "red")) if h * 360 < top)
+
+
+def spool_mismatch(name, printer_type, rgba=""):
+    """The material ("PETG") or colour ("black") Workshop's spool record names when the printer reports another for that
+    head, else "": a spool swapped on the printer's screen without New spool leaves grams and open days counting the old
+    one (29 Nov: T0/T1 by material; 7 Dec: white and black PETG swapped between T2 and T3, so the spool check counted the
+    black spool's 438 g for the white one, which ran out after 48 g). Materials come back upper case, colours lower case.
+    Mirrors spoolMismatch in workshop.html."""
     said = re.search(r"\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b", str(name or "").upper())
     t = re.sub(r"^NYLON", "PA", str(printer_type or "").upper())
-    if not said or not t or t == "NONE":   # NONE: no type set on the printer, nothing to compare
+    if said and t and t != "NONE" and not t.startswith(said.group(1).replace("NYLON", "PA")):   # NONE: no type set on the printer
+        return said.group(1)
+    col = next((COLOUR_WORDS[w] for w in re.findall(r"[a-z]+", str(name or "").lower()) if w in COLOUR_WORDS), "")
+    now = colour_word(rgba) if rgba else ""
+    if not col or not now or col == now or (col, now) in NEAR_COLOURS or (now, col) in NEAR_COLOURS:
         return ""
-    return "" if t.startswith(said.group(1).replace("NYLON", "PA")) else said.group(1)
+    return col
 
 
-def spool_notes(heads, types, now=None):
+def printer_says(odd, printer_type, rgba):
+    """What the printer reports for a head, in the terms spool_mismatch found odd: its material, or its colour."""
+    return printer_type if odd.isupper() else colour_word(rgba)
+
+
+def spool_notes(heads, types, now=None, colours=()):
     """One line per recorded head for Claude: grams left, and what is wrong with the record or the spool."""
     now = time.time() if now is None else now
     out = []
     for h, v in sorted(heads.items()):
         i = int(h[1:]) if h[1:].isdigit() else -1
         pt = types[i] if 0 <= i < len(types) else ""
+        c = colours[i] if 0 <= i < len(colours) else ""
         line = f'{h} {v["spool"]}: about {max(0, v["start_g"] - v.get("used_g", 0)):.0f} g left'
-        odd = spool_mismatch(v["spool"], pt)
+        odd = spool_mismatch(v["spool"], pt, c)
         days = (now - max(v.get("since") or 0, v.get("dried") or 0)) / 86400
         if odd:
-            line += f" (WRONG RECORD? it says {odd}, the printer reports {pt}: grams and open days are off until New spool, or Set if the printer is wrong)"
+            line += f" (WRONG RECORD? it says {odd}, the printer reports {printer_says(odd, pt, c)}: grams and open days are off until New spool, or Set if the printer is wrong)"
         elif v.get("since") and days > dry_days(pt):
             line += f" (open {days:.0f} days, limit {dry_days(pt)} for {pt or 'this material'}: may string, dry it first)"
         out.append(line)
@@ -1989,14 +2022,24 @@ def damp_heads(meta, data=None, materials=None, now=None):
     return out
 
 
-def filament_short(meta, data=None, spare=10):
+def filament_short(meta, data=None, spare=10, tc=None):
     """Heads whose spool, by Workshop's count, has less left than the file needs (plus a spare few grams):
-    ["T1 SUNLU PETG black needs 120 g, about 80 g left", ...]. Heads with no spool recorded are not judged."""
+    ["T1 SUNLU PETG black needs 120 g, about 80 g left", ...]. A head the file uses with no spool recorded, or whose record
+    names another material or colour than the printer reports for it (tc: print_task_config), has unknown grams left: it
+    is listed too, never passed (8 Dec: T3's record was the black spool, 438 g, while the white one on it ran out at 48 g)."""
     data = spools() if data is None else data
+    tc = tc or {}
+    types, cols = tc.get("filament_type") or [], tc.get("filament_color_rgba") or []
     out = []
     for i, need in enumerate(meta.get("filament_weight") or []):
+        if not need:
+            continue
         sp = data.get(f"T{i}")
-        if not need or not sp:
+        pt, c = types[i] if i < len(types) else "", cols[i] if i < len(cols) else ""
+        odd = spool_mismatch(sp["spool"], pt, c) if sp else ""
+        if not sp or odd:
+            why = "no spool recorded" if not sp else f'the record says {sp["spool"]}, the printer reports {printer_says(odd, pt, c)}'
+            out.append(f"T{i} needs {need:.0f} g, grams left unknown ({why}): weigh the spool and press New spool")
             continue
         left = sp["start_g"] - sp.get("used_g", 0)
         if need + spare > left:
@@ -3654,7 +3697,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         bed_only = printer.only_heats_bed(r.read().decode(errors="replace"))
                 except OSError:
                     pass   # unknown: the sheet keeps the normal "bed is empty" wording
-            return self.send(200, {"file": f, "short": filament_short(meta), "damp": damp_heads(meta), "bed_only": bed_only})
+            try:   # what each head holds now: a record for another spool than the one loaded is not counted
+                tc = _get("/printer/objects/query?print_task_config", timeout=5)["status"].get("print_task_config") or {}
+            except (OSError, ValueError, KeyError):
+                tc = {}
+            return self.send(200, {"file": f, "short": filament_short(meta, tc=tc), "damp": damp_heads(meta), "bed_only": bed_only})
         if p == "/api/spools":
             if self.command == "POST":   # a new spool on a head: {head, spool, grams}; or {head, dried: true} after the dryer
                 try:
