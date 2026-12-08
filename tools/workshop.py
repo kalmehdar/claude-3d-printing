@@ -2930,6 +2930,25 @@ def gallery_snap(file, settle=3):
     return name
 
 
+def shelf():
+    """The family shelf (--shelf, a JSON list of {"title", "file", "note"}): tried and tested prints anyone can ask for,
+    shown first on Designs (Khalid, 8 Dec 2026). "file" is a G-code already on the printer, or empty for one that can
+    only be asked for. Kept outside the repo, because it names the family's own things."""
+    if not CFG.get("shelf"):
+        return []
+    try:
+        rows = json.load(open(CFG["shelf"], encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        if isinstance(r, dict) and str(r.get("title", "")).strip():
+            f = os.path.basename(str(r.get("file") or ""))
+            out.append({"title": str(r["title"]).strip()[:80], "file": f if f.lower().endswith(".gcode") else "",
+                        "note": str(r.get("note") or "").strip()[:160]})
+    return out[:24]
+
+
 def gallery(photo=None, who_for=None):
     """The finished-part photos, newest first; photo + who_for tags who that part was for."""
     log = os.path.join(GALLERY, "gallery.jsonl")
@@ -3716,6 +3735,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if m:
             f = os.path.join(GALLERY, m.group(1))
             return self.send(200, open(f, "rb").read(), "image/jpeg") if os.path.isfile(f) else self.send(404, {"error": "no such photo"})
+        if p == "/api/shelf":
+            return self.send(200, {"items": shelf()})
         if p == "/api/gallery":   # GET the finished-part photos; POST {"photo", "for"} says who a part was for
             try:
                 if self.command == "POST" and isinstance(json.loads(self.body() or b"{}"), dict) and json.loads(self.body() or b"{}").get("skip"):
@@ -4275,12 +4296,15 @@ def main():
     ap.add_argument("--people", default=os.environ.get("WORKSHOP_PEOPLE", ""),
                     help="first names offered as one-tap buttons for who is using the page, comma separated (or WORKSHOP_PEOPLE); "
                          "anyone else types theirs")
+    ap.add_argument("--shelf", help="the family shelf: a JSON list of {title, file, note}, tried and tested prints anyone can "
+                                     "ask for, shown first on Designs")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not a.printer:
         sys.exit("give --printer <address> (or set PRINTER_HOST)")
     benches = [os.path.realpath(os.path.expanduser(b)) for b in (a.bench or [os.path.join(REPO, "examples", "bench.json")])]
     CFG["people"] = [n.strip()[:24] for n in a.people.split(",") if n.strip()][:12]
+    CFG["shelf"] = a.shelf and os.path.expanduser(a.shelf)
     CFG.update(config_backup=a.config_backup and os.path.expanduser(a.config_backup), print_log=a.print_log and os.path.expanduser(a.print_log), register=a.register and os.path.expanduser(a.register), url=f"http://{a.bind if a.bind != '0.0.0.0' else lan_ip()}:{a.port}/", printer=a.printer, moonraker=f"http://{a.printer}:{a.moonraker_port}", camera=a.camera, benches=benches,
                profile=a.profile, verbose=a.verbose, allow_hosts=[h.lower() for h in a.allow_host], live_relay=a.live_relay, bed=json.load(open(benches[0], encoding="utf-8")).get("bed", 256))
     import threading
