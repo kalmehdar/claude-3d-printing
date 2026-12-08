@@ -178,6 +178,27 @@ w.forget_z()
 s = fake_lift()
 assert w.lift_after_print("a.gcode", wait=1) == w.view_height(30.0) and s[0] == "SET_KINEMATIC_POSITION Z=200", s
 
+# a failed lift forgets the height and turns the motors off (review round 3)
+w.forget_z()
+s = fake_lift()
+def failing(method, path, timeout=None, _inner=w.moonraker):
+    if "script=G1" in path:
+        raise OSError("timed out")
+    return _inner(method, path, timeout)
+w.moonraker = failing
+try:
+    w.lift_after_print("a.gcode", wait=1)
+    raise AssertionError("no error")
+except OSError:
+    pass
+assert w.trusted_z() is None and s[-1] == "M84", s
+
+# a start forgets the height at once (it must not stay trusted through the print and the cancel)
+w.remember_z(200)
+src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "workshop.py"), encoding="utf-8").read()
+assert "forget_z()   # from here the print decides where the bed goes" in src
+assert '(prev in ("printing", "paused")) != (s["state"] in ("printing", "paused"))' in src
+
 # view_bed: a smaller tallest_mm can't lower the gap over a part still on the plate
 w.bed("part waiting", file="a.gcode")
 s = fake(last_height=60.0)

@@ -749,8 +749,8 @@ def watch_alerts():
         try:   # a photo per layer while printing, whoever started the job (the page's Layer photos card)
             s = printer.status()
             warn_idle_heat(s)
-            if prev in ("printing", "paused") and s["state"] not in ("printing", "paused"):
-                forget_z()   # PRINT_END or the cancel moves the bed and turns the motors off after the last reading
+            if (prev in ("printing", "paused")) != (s["state"] in ("printing", "paused")):
+                forget_z()   # a print started (the bed goes where it needs) or ended (PRINT_END or a cancel moves it, motors off)
             if prev and s["state"] != prev:
                 alert_change(prev, s, was)
             if prev is None:
@@ -3029,6 +3029,7 @@ def move_bed(z=None, by=None, tallest=None):
             try:
                 for cmd in (f"SET_KINEMATIC_POSITION Z={h['z']}", "G90", f"G1 Z{want} F900", "M400"):
                     g(cmd)
+                remember_z(want)   # the move is done; an M84 that fails after it doesn't leave the old height standing
             except BaseException:
                 forget_z()   # it may have moved partway: the old height is wrong now
                 raise
@@ -3080,10 +3081,14 @@ def lift_after_print(file, wait=120):
             st = json.load(r)["result"]["status"]
         if st["print_stats"]["state"] != "complete" or st["toolhead"].get("homed_axes") or trusted_z() is not None:
             return None   # homed, restarted or already moved by someone since PRINT_END: Z200 is no longer where it is
-        remember_z(200)   # where PRINT_END parked it: the watcher's last reading is from the last layer, before the drop
         z = view_height(float(h))
-        for cmd in ("SET_KINEMATIC_POSITION Z=200", "G90", f"G1 Z{z} F600", "M400", "M84"):
-            moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+        try:
+            for cmd in ("SET_KINEMATIC_POSITION Z=200", "G90", f"G1 Z{z} F600", "M400", "M84"):
+                moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+        except BaseException:
+            forget_z()   # it may have moved partway: nobody knows where the bed is now
+            motors_off_if_idle()
+            raise
         remember_z(z)
     finally:
         BED_LOCK.release()
@@ -3694,6 +3699,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return "upload only the file (no print or root fields), then start it from Files or the queue, after the bed check"
         if self.command == "POST" and p.startswith(("/printer/print/start", "/server/job_queue/start")) and BED_LOCK.locked():
             return "the bed is moving: start the print once it stops"
+        if self.command == "POST" and p.startswith(("/printer/print/start", "/server/job_queue/start")):
+            forget_z()   # from here the print decides where the bed goes; the old height is no longer known
         if self.command == "POST" and p.startswith(("/printer/print/start", "/server/job_queue/start")) and bed().get("state") == "part waiting":
             return "the last print is still on the bed: mark it clear first (Took it off in Workshop, or tell Claude it is clear)"
         if self.command == "POST" and p.startswith("/printer/gcode/script"):
