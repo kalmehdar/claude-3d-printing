@@ -2807,7 +2807,49 @@ def known_z():
         return None
 
 
+BED_LOCK = _threading.Lock()   # one bed move at a time: two reading the same remembered Z and both moving from it would
+                               # move twice the distance, into the head (8 Dec 2026 review, P0). Starts wait for it too.
+
+
+class BedBusy(Exception):
+    pass
+
+
+def trusted_z():
+    """The remembered Z, only when it was written after the last job ended (8 Dec 2026 review). The watcher's readings
+    during a print go stale when PRINT_END or a cancel moves the bed and turns the motors off, and a print run while
+    Workshop was down leaves it anywhere; then nobody knows where the bed is, and homing (Z homes downwards, away from
+    the head) is the safe way to find out. None when it can't be trusted."""
+    try:
+        d = json.load(open(LAST_Z))
+        z, t = float(d["z"]), float(d.get("t") or 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    try:
+        with moonraker("GET", "/server/history/list?limit=1&order=desc", timeout=5) as r:
+            jobs = json.load(r)["result"]["jobs"]
+    except (OSError, ValueError, KeyError):
+        return None
+    if not jobs:
+        return z
+    end = jobs[0].get("end_time")
+    try:
+        end = float(end)
+    except (TypeError, ValueError):
+        return None   # a job with no end yet, or an unreadable one
+    return z if t >= end else None
+
+
 def view_bed(tallest=None):
+    if not BED_LOCK.acquire(blocking=False):
+        raise BedBusy("the bed is already moving; try again in a moment")
+    try:
+        return _view_bed(tallest)
+    finally:
+        BED_LOCK.release()
+
+
+def _view_bed(tallest=None):
     """Bring the bed up to the camera (Khalid, 22 Nov 2026: Claude must always be able to see the plate). The U1 homes Z
     DOWN (endstop at 275 mm, the bottom), so homing moves the bed away from the nozzle and cannot crush a part; then the
     bed rises to view_height(), which stays VIEW_GAP above the tallest thing on the plate. Idle only; homes first when the
@@ -2826,7 +2868,7 @@ def view_bed(tallest=None):
         raise ValueError("no last print to size the gap from: say how tall the tallest thing on the plate is")
     z = view_height(tallest, last)
     homed = "z" in st["toolhead"].get("homed_axes", "")
-    k = known_z()
+    k = trusted_z()
     if not homed and k is not None and z < k:   # raise only, from a Z the bed is at or below: no homing, Z only
         for cmd in (f"SET_KINEMATIC_POSITION Z={k}", "G90", f"G1 Z{z} F600", "M400", "M84"):
             moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
@@ -2844,6 +2886,15 @@ LOWER_MAX = 250   # Z's endstop is at 275 (the bottom); the remembered Z can be 
 
 
 def lower_bed(z=200.0):
+    if not BED_LOCK.acquire(blocking=False):
+        raise BedBusy("the bed is already moving; try again in a moment")
+    try:
+        return _lower_bed(z)
+    finally:
+        BED_LOCK.release()
+
+
+def _lower_bed(z=200.0):
     """Lower the bed without homing (Khalid, 2 Dec 2026), the reverse of view_bed(): from the remembered Z, down only, to
     z (default 200, where PRINT_END parks it), never past LOWER_MAX. Idle only; Z only; motors off again so any real
     move still homes first. Unhomed and nothing remembered: refuses (homing is then the safe way down, Z homes
@@ -2856,7 +2907,7 @@ def lower_bed(z=200.0):
     if st["print_stats"]["state"] in ("printing", "paused"):
         raise PermissionError("a job is running; the bed is where the print needs it")
     homed = "z" in st["toolhead"].get("homed_axes", "")
-    k = st["toolhead"]["position"][2] if homed else known_z()
+    k = st["toolhead"]["position"][2] if homed else trusted_z()
     if k is None:
         raise ValueError("the bed's height is not known: home the printer instead (Z homes downwards, away from the head)")
     if z <= k:
@@ -2868,59 +2919,95 @@ def lower_bed(z=200.0):
     return {"z": z, "moved": True}
 
 
-BED_FLOOR = 5   # the closest the bed comes to the head with nothing on the plate (mm of Z)
+BED_FLOOR = 10   # the closest the bed comes to the head even with the plate cleared: a scraper or a purge blob may be left
+
+
+def _num(v, name):
+    """A JSON number only: true/false and strings are refused (float(True) is 1.0; review, 8 Dec 2026)."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        raise ValueError(f"{name} is a number")
+    v = float(v)
+    if v != v:
+        raise ValueError(f"{name} is a number")
+    return v
 
 
 def bed_height():
-    """Where the bed is and how sure Workshop is: {"z", "source": "homed" | "remembered" | None, "min", "max",
-    "tallest"}. min keeps VIEW_GAP over whatever may be on the plate (the last print's height unless the bed is clear)."""
+    """Where the bed is and how far it may go: {"z", "source": "homed" | "remembered" | None, "min", "max",
+    "part_unknown", "busy"}. z is None unless homed or remembered since the last job ended (trusted_z). min keeps
+    VIEW_GAP over what may be on the plate: the last print's height unless the bed was cleared. part_unknown: something
+    may be on the plate and its height can't be read, so the bed may not rise without tallest_mm."""
     with moonraker("GET", "/printer/objects/query?print_stats=state&toolhead=homed_axes,position", timeout=5) as r:
         st = json.load(r)["result"]["status"]
     homed = "z" in st["toolhead"].get("homed_axes", "")
-    z = st["toolhead"]["position"][2] if homed else known_z()
-    tallest = 0.0
-    if bed().get("state") != "clear":   # a part may still be on the plate
+    z = st["toolhead"]["position"][2] if homed else trusted_z()
+    tallest, unknown = 0.0, False
+    if bed().get("state") != "clear":   # a part, or a dryer's spools, may still be on the plate
         try:
             with moonraker("GET", "/server/history/list?limit=1&order=desc", timeout=5) as r:
                 tallest = float(json.load(r)["result"]["jobs"][0].get("metadata", {}).get("object_height") or 0)
         except (OSError, ValueError, KeyError, IndexError, TypeError):
             tallest = 0.0
-    lo = round(max(BED_FLOOR, tallest + VIEW_GAP if tallest else BED_FLOOR), 1)
+        unknown = not tallest > 0
+    lo = round(max(BED_FLOOR, tallest + VIEW_GAP), 1) if tallest > 0 else float(BED_FLOOR)
     return {"z": None if z is None else round(float(z), 2), "source": ("homed" if homed else "remembered" if z is not None else None),
-            "min": lo, "max": LOWER_MAX, "tallest": tallest, "busy": st["print_stats"]["state"] in ("printing", "paused")}
+            "min": lo, "max": LOWER_MAX, "tallest": tallest, "part_unknown": unknown,
+            "busy": st["print_stats"]["state"] in ("printing", "paused")}
 
 
 def move_bed(z=None, by=None, tallest=None):
     """Move the bed up or down freely WITHOUT homing (Khalid, 8 Dec 2026: "control the z axis freely without having to
-    home it"). Same method as view_bed and lower_bed: from the homed Z, or else the remembered one (the bed only ever
-    sinks with the motors off, so the real bed ends at or below the target, never closer to the head). Z only, idle
-    only. Never closer than bed_height()["min"] (VIEW_GAP over the last print unless the bed is clear; tallest_mm
-    overrides), never past LOWER_MAX. Unhomed, the motors go off again after the move. Returns {"z", "moved", "source"}."""
-    h = bed_height()
-    if h["busy"]:
-        raise PermissionError("a job is running; the bed is where the print needs it")
-    if h["z"] is None:
-        raise ValueError("the bed's height is not known: home the printer once (Z homes downwards, away from the head)")
-    lo = h["min"]
-    if tallest is not None:
-        t = float(tallest)
-        if not 0 <= t <= 230:
-            raise ValueError("the tallest thing on the plate is 0 to 230 mm")
-        lo = round(max(BED_FLOOR, t + VIEW_GAP if t else BED_FLOOR), 1)
+    home it"). From the homed Z, or the remembered one if it was written after the last job ended (trusted_z). Z only,
+    idle only, one move at a time (BED_LOCK). Never closer than bed_height()["min"]: VIEW_GAP over the last print
+    unless the bed was cleared, BED_FLOOR at least; tallest_mm can only raise that. Never past LOWER_MAX. With an
+    unknown part on the plate the bed only goes down unless tallest_mm is given. Unhomed, the motors go off again
+    after, whatever happens. Returns {"z", "moved", "source", "min", "max"}."""
     if (z is None) == (by is None):
         raise ValueError("give z_mm (where to) or by_mm (how far: minus is up, towards the head)")
-    want = float(z) if z is not None else h["z"] + float(by)
-    if want != want:   # NaN
-        raise ValueError("z_mm is a number")
-    want = float(round(min(LOWER_MAX, max(lo, want)), 2))
-    if abs(want - h["z"]) < 0.05:
-        return {"z": h["z"], "moved": False, "source": h["source"], "min": lo, "max": LOWER_MAX}
-    cmds = (["G90", f"G1 Z{want} F900", "M400"] if h["source"] == "homed"
-            else [f"SET_KINEMATIC_POSITION Z={h['z']}", "G90", f"G1 Z{want} F900", "M400", "M84"])
-    for cmd in cmds:
-        moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
-    remember_z(want)
-    return {"z": want, "moved": True, "source": h["source"], "min": lo, "max": LOWER_MAX}
+    z = None if z is None else _num(z, "z_mm")
+    by = None if by is None else _num(by, "by_mm")
+    t = None if tallest is None else _num(tallest, "tallest_mm")
+    if t is not None and not 0 <= t <= 230:
+        raise ValueError("the tallest thing on the plate is 0 to 230 mm")
+    if not BED_LOCK.acquire(blocking=False):
+        raise BedBusy("the bed is already moving; try again in a moment")
+    try:
+        h = bed_height()
+        if h["busy"]:
+            raise PermissionError("a job is running; the bed is where the print needs it")
+        if h["z"] is None:
+            raise ValueError("nobody knows where the bed is since the last print: home the printer once "
+                             "(Z homes downwards, away from the head)")
+        lo = h["min"] if not t else max(h["min"], round(t + VIEW_GAP, 1))   # tallest_mm only ever raises the limit
+        want = z if z is not None else h["z"] + by
+        want = float(round(min(LOWER_MAX, max(lo, want)), 2))
+        if want < h["z"] and h["part_unknown"] and t is None:
+            raise ValueError("something may be on the plate and its height is not known: say how tall it is (tallest_mm) "
+                             "or tap I took it off, then raise the bed")
+        if abs(want - h["z"]) < 0.05:
+            return {"z": h["z"], "moved": False, "source": h["source"], "min": lo, "max": LOWER_MAX}
+
+        def g(cmd):
+            moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+        if h["source"] == "homed":
+            for cmd in ("G90", f"G1 Z{want} F900", "M400"):
+                g(cmd)
+        else:
+            try:
+                for cmd in (f"SET_KINEMATIC_POSITION Z={h['z']}", "G90", f"G1 Z{want} F900", "M400"):
+                    g(cmd)
+            finally:   # motors off again, so a position Workshop only asserted is never taken for a measured one,
+                try:   # but never under a print that started meanwhile
+                    with moonraker("GET", "/printer/objects/query?print_stats=state", timeout=5) as r:
+                        running = json.load(r)["result"]["status"]["print_stats"]["state"] in ("printing", "paused")
+                except (OSError, ValueError, KeyError):
+                    running = False
+                if not running:
+                    g("M84")
+        remember_z(want)
+        return {"z": want, "moved": True, "source": h["source"], "min": lo, "max": LOWER_MAX}
+    finally:
+        BED_LOCK.release()
 
 
 LIFT_MAX_PART = 190   # PRINT_END sends the bed to Z200 only when the last layer is under Z195
@@ -2950,11 +3037,16 @@ def lift_after_print(file, wait=120):
         time.sleep(3)
     else:
         return None
-    remember_z(200)   # where PRINT_END parked it: the watcher's last reading is from the last layer, before the drop
-    z = view_height(float(h))
-    for cmd in ("SET_KINEMATIC_POSITION Z=200", "G90", f"G1 Z{z} F600", "M400", "M84"):
-        moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
-    remember_z(z)
+    if not BED_LOCK.acquire(timeout=60):   # someone is moving the bed by hand: leave it to them
+        return None
+    try:
+        remember_z(200)   # where PRINT_END parked it: the watcher's last reading is from the last layer, before the drop
+        z = view_height(float(h))
+        for cmd in ("SET_KINEMATIC_POSITION Z=200", "G90", f"G1 Z{z} F600", "M400", "M84"):
+            moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+        remember_z(z)
+    finally:
+        BED_LOCK.release()
     record(f"bed up to the camera at Z{z} without homing", file, who="photo watch")
     return z
 
@@ -3699,6 +3791,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if not proxy_allowed(self.command, path):
                 return self.send(403, {"error": "not available through Workshop: use the printer itself for that"})
             starting = self.command == "POST" and path.startswith(("/printer/print/start", "/server/job_queue/start"))
+            if starting and BED_LOCK.locked():   # a bed move is half done: its position isn't settled yet
+                return self.send(409, {"error": "the bed is moving; start the print once it stops"})
             if starting and start_job_running():
                 return self.send(409, {"error": f'Workshop is loading {", ".join(_start_job["heads"])} to start {_start_job["file"]}; '
                                                 "wait for that to finish (it shows on the page)"})
@@ -4228,7 +4322,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 req = json.loads(self.body() or b"{}")
                 tallest = req.get("tallest_mm") if isinstance(req, dict) else None
                 v = view_bed(None if tallest is None else float(tallest))
-            except PermissionError as e:
+            except (PermissionError, BedBusy) as e:
                 return self.send(409, {"error": str(e)})
             except (ValueError, TypeError) as e:
                 return self.send(400, {"error": str(e)})
@@ -4237,14 +4331,18 @@ class Handler(http.server.BaseHTTPRequestHandler):
             record("brought the bed up to the camera", f"Z {v['z']} mm" + (", homed first" if v["homed"] else ""), who=actor(self))
             return self.send(200, v)
         if p == "/api/bed-z":   # GET where the bed is; POST {z_mm | by_mm, tallest_mm?} moves it without homing
+            if self.command not in ("GET", "POST"):
+                return self.send(405, {"error": "GET to read, POST to move"})
             try:
-                if self.command != "POST":
+                if self.command == "GET":
                     return self.send(200, bed_height())
                 req = json.loads(self.body() or b"{}")
                 req = req if isinstance(req, dict) else {}
                 v = move_bed(req.get("z_mm"), req.get("by_mm"), req.get("tallest_mm"))
-            except PermissionError as e:
+            except (PermissionError, BedBusy) as e:
                 return self.send(409, {"error": str(e)})
+            except KeyError as e:
+                return self.send(502, {"error": f"printer: unexpected answer ({e})"})
             except (ValueError, TypeError) as e:
                 return self.send(400, {"error": str(e)})
             except OSError as e:
@@ -4256,7 +4354,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             try:
                 req = json.loads(self.body() or b"{}")
                 v = lower_bed(float((req if isinstance(req, dict) else {}).get("z_mm", 200)))
-            except PermissionError as e:
+            except (PermissionError, BedBusy) as e:
                 return self.send(409, {"error": str(e)})
             except (ValueError, TypeError) as e:
                 return self.send(400, {"error": str(e)})

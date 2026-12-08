@@ -697,6 +697,8 @@ def t_lower_bed(a):
 def t_bed_z(a):
     """Bed to any height without homing, or just say where it is."""
     if a.get("z_mm") is None and a.get("by_mm") is None:
+        if a.get("tallest_mm") is not None:
+            raise ValueError("tallest_mm goes with z_mm or by_mm: say where to move the bed")
         v = http("GET", "/api/bed-z", None, timeout=30)
         where = "unknown (home once)" if v.get("z") is None else f"Z {v['z']} mm ({v['source']})"
         return [{"type": "text", "text": f"The bed is at {where}. It can go from Z {v['min']} (closest to the head) to Z {v['max']}."}]
@@ -867,7 +869,7 @@ TOOLS = [
      {"layer": {"type": "integer"}, "off": {"type": "boolean"}}, t_pause_at_layer),
     ("printer_view_bed", "Bring the bed up to the camera so you can see the plate (after a print the bed drops out of view). Idle only. Homes first if the motors are off (Z homes downwards, away from the head), then raises the bed until the head is 20 mm above the tallest thing on the plate, which is the last print's height, or tallest_mm when the person says something taller is there. Returns a picture.",
      {"tallest_mm": {"type": "number", "minimum": 0, "maximum": 230}}, t_view_bed),
-    ("printer_bed_z", "Move the bed up or down WITHOUT homing, or say where it is (no arguments). Idle only, Z only. z_mm goes to a height, by_mm moves by an amount (minus = up, towards the head). It never comes closer than 20 mm over the last print unless the bed was cleared (tallest_mm overrides), never past Z 250. Refuses when the height is not known; then home once.",
+    ("printer_bed_z", "Move the bed up or down WITHOUT homing, or say where it is (no arguments). Idle only, Z only. z_mm goes to a height, by_mm moves by an amount (minus = up, towards the head). Moves are clamped: never closer than 20 mm over the last print until the bed is marked clear (10 mm then), never past Z 250. tallest_mm can only raise that limit; give it when something unknown is on the plate, or the bed only goes down. Refuses when nobody knows where the bed is since the last print (then home once) and while another bed move runs.",
      {"z_mm": {"type": "number", "minimum": 1, "maximum": 250}, "by_mm": {"type": "number", "minimum": -250, "maximum": 250},
       "tallest_mm": {"type": "number", "minimum": 0, "maximum": 230}}, t_bed_z),
     ("printer_lower_bed", "Lower the bed WITHOUT homing (e.g. to get a part or the plate off after printer_view_bed). Idle only, Z only, down only: from the bed's remembered height to z_mm (default 200, never past 250), then motors off. Refuses when the height is not known; then home instead.",

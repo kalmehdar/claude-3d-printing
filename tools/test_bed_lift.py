@@ -48,7 +48,7 @@ def fake_view(homed=""):
         if path.startswith("/printer/objects/query"):
             return io.BytesIO(json.dumps({"result": {"status": {"print_stats": {"state": "standby"}, "toolhead": {"homed_axes": homed, "position": [0, 0, 45.0, 0]}}}}).encode())
         if path.startswith("/server/history"):
-            return io.BytesIO(json.dumps({"result": {"jobs": [{"metadata": {"object_height": 25.0}}]}}).encode())
+            return io.BytesIO(json.dumps({"result": {"jobs": [{"end_time": 0, "metadata": {"object_height": 25.0}}]}}).encode())
         sent.append(urllib.parse.unquote(path.split("script=", 1)[1]))
         return io.BytesIO(b"{}")
     w.moonraker = moonraker
