@@ -32,6 +32,7 @@ import json
 import os
 import re
 import sys
+import subprocess
 import tempfile
 import time
 import urllib.error
@@ -104,6 +105,7 @@ def bench_designs(n, bench, base, root, stats):
                   "printed": not (len(e) > 3 and e[3] == "not printed")} for e in m["parts"]]
         out.append({"bench": n, "id": m["id"], "name": m["name"], "for": m.get("for", ""), "material": m.get("material", ""),
                     "status": m.get("status", ""), "state": m.get("state", ""), "group": m.get("group", ""),
+                    "params": m.get("params") if m.get("scad") else None,
                     "source": link(m["source"]) if m.get("source") else None, "parts": parts,
                     "slice": stats.get("designs", {}).get(m["id"])})
     return out
@@ -141,10 +143,105 @@ def slice_design(req):
     if not d:
         return 404, {"error": f"no design {req.get('id')!r}"}
     base = os.path.dirname(bench_path)
+    if d.get("scad") and req.get("params") is not None:   # Make it yours: render this person's version first
+        return make_yours(d, base, req)
     parts = [(e[0], os.path.join(base, e[1]), e[2]) for e in d["parts"] if not (len(e) > 3 and e[3] == "not printed")]
     if not parts:
         return 400, {"error": "this design has nothing to print"}
     return slice_parts(d, parts, req)
+
+
+# Make it yours (Khalid, 8 Dec 2026: the family plan's "type a name, pick a colour, no design software"). A bench design
+# with "scad" (its OpenSCAD file), "params" (what a person may set) and "scad_parts" (the `part` value for each entry in
+# "parts", in order) is rendered with that person's values on this machine, then sliced like any design.
+PARAM_TEXT = re.compile(r"^[^\W_](?:[\w .'&-]*[^\W_.])?$")   # letters and digits of any script, inner spaces . ' & -
+OPENSCAD_TIMEOUT = 240
+
+
+def yours_values(d, given):
+    """The values to render with, each checked against the design's own params. Raises ValueError with a plain reason.
+    Nothing reaches OpenSCAD but a short text of letters (any script), digits, spaces and . ' & -, or one of the
+    design's own choices."""
+    if not isinstance(given, dict):
+        raise ValueError("params is an object of the design's settings")
+    out = {}
+    for prm in d.get("params", []):
+        k, kind = prm["key"], prm.get("type", "text")
+        v = given.get(k, prm.get("default"))
+        if kind == "text":
+            v = re.sub(r"\s+", " ", str(v or "")).strip()
+            top = int(prm.get("max", 16))
+            if not v:
+                raise ValueError(f"{prm.get('label', k)}: type something")
+            if len(v) > top:
+                raise ValueError(f"{prm.get('label', k)}: {top} characters at most")
+            if not PARAM_TEXT.match(v):
+                raise ValueError(f"{prm.get('label', k)}: letters, numbers and spaces only")
+        elif kind == "choice":
+            allowed = [c[0] for c in prm.get("choices", [])]
+            if v not in allowed:
+                raise ValueError(f"{prm.get('label', k)}: one of {', '.join(c[1] for c in prm['choices'])}")
+        else:
+            raise ValueError(f"unknown setting type {kind!r} in the design")
+        out[k] = v
+    extra = set(given) - {p["key"] for p in d.get("params", [])}
+    if extra:
+        raise ValueError(f"this design has no setting {', '.join(sorted(extra))}")
+    return out
+
+
+def make_yours(d, base, req):
+    """Render the design's parts with the person's values (OpenSCAD), then slice them (slice_parts). Returns
+    (status, dict); never raises for a person's input."""
+    exe = shutil.which("openscad")
+    if not exe:
+        return 422, {"error": "Make it yours needs OpenSCAD on the Workshop machine (apt install openscad)."}
+    try:
+        vals = yours_values(d, req.get("params"))
+    except ValueError as e:
+        return 400, {"error": str(e)}
+    cols = req.get("colours") or [e[2] for e in d["parts"]]
+    if not isinstance(cols, list) or len(cols) != len(d["parts"]) or not all(isinstance(c, str) and re.fullmatch(r"#[0-9A-Fa-f]{6}", c) for c in cols):
+        return 400, {"error": f"colours: one #rrggbb per part ({len(d['parts'])})"}
+    scad = os.path.realpath(os.path.join(base, d["scad"]))
+    if not scad.startswith(os.path.realpath(base) + os.sep) or not os.path.isfile(scad):
+        return 404, {"error": "the design's OpenSCAD file is missing"}
+    heads = loaded_heads()
+    if heads and len(set(c.lower() for c in cols)) > 1 and not req.get("allow_mixed"):
+        import make_3mf
+        mapping, missing = make_3mf.match_heads(cols, [h["colour"] for h in heads])
+        mats = {heads[mapping[c.lower()]]["material"] for c in cols if c.lower() in mapping}
+        if len(mats) > 1:   # PLA letters on a PETG tag (or the reverse) hardly stick to each other
+            return 409, {"error": "Those colours are on heads with different materials (" + " and ".join(sorted(mats)) +
+                         "). Pick two colours of the same material.", "mixed": sorted(mats)}
+    work = tempfile.mkdtemp(prefix="yours-")
+    try:
+        parts = []
+        for (label, _, _), part, colour in zip(d["parts"], d["scad_parts"], cols):
+            out = os.path.join(work, safe_name(part) + ".stl")
+            args = [exe, "-o", out, "-D", f"part={json.dumps(part)}"]
+            for k, v in vals.items():
+                args += ["-D", f"{k}={json.dumps(v, ensure_ascii=False)}"]
+            try:
+                run = subprocess.run(args + [scad], capture_output=True, text=True, timeout=OPENSCAD_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                return 422, {"error": f"OpenSCAD took longer than {OPENSCAD_TIMEOUT // 60} minutes on {label}"}
+            if run.returncode or not os.path.isfile(out) or os.path.getsize(out) < 100:
+                return 422, {"error": f"OpenSCAD could not make {label}: " + (run.stderr.strip().splitlines() or ["no output"])[-1][:200]}
+            parts.append((label, out, colour))
+        words = " ".join(str(v) for k, v in vals.items() if next(p for p in d["params"] if p["key"] == k).get("type") != "choice")
+        tag = re.sub(r"[^A-Za-z0-9._-]+", "-", words).strip("-")
+        if words and len(tag) < len(words.replace(" ", "")) // 2:   # mostly another script (Arabic): a short stable tag instead
+            import hashlib
+            tag = "n" + hashlib.sha1(words.encode()).hexdigest()[:6]
+        mine = dict(d, id=f"{d['id']}-{tag}" if tag else d["id"], name=f"{d['name']}: " + ", ".join(
+            str(v) for k, v in vals.items() if next(p for p in d["params"] if p["key"] == k).get("type") != "choice"))
+        code, res = slice_parts(mine, parts, req)
+        if code == 200:
+            res["made_for"] = vals
+        return code, res
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
 
 
 UPLOADS = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "uploads")

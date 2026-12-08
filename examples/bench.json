@@ -5,6 +5,59 @@
   "bed": 270,
   "models": [
     {
+      "id": "name-keychain",
+      "group": "Home",
+      "name": "Name keychain",
+      "for": "A keychain with a name on it, in Latin or Arabic letters. Type the name, pick the lettering and two colours, and Workshop makes it, slices it and puts it on the printer. The tag follows the letters and the name stands proud in the second colour.",
+      "status": "Ready: about 30 minutes, under 10 g",
+      "state": "ready",
+      "material": "Two colours of the same material, PLA or PETG",
+      "credit": "Designed with Claude in OpenSCAD (models/name-keychain.scad)",
+      "scad": "models/name-keychain.scad",
+      "scad_parts": [
+        "body",
+        "name"
+      ],
+      "params": [
+        {
+          "key": "name",
+          "label": "Name",
+          "type": "text",
+          "max": 14,
+          "default": "Alex"
+        },
+        {
+          "key": "font",
+          "label": "Lettering",
+          "type": "choice",
+          "default": "Liberation Sans:style=Bold",
+          "choices": [
+            [
+              "Liberation Sans:style=Bold",
+              "English letters"
+            ],
+            [
+              "Amiri:style=Bold",
+              "Arabic letters"
+            ]
+          ]
+        }
+      ],
+      "parts": [
+        [
+          "Tag",
+          "stl/name-keychain-body.stl",
+          "#1d1d1f"
+        ],
+        [
+          "Name",
+          "stl/name-keychain-name.stl",
+          "#f2f2f2"
+        ]
+      ],
+      "source": "models/name-keychain.scad"
+    },
+    {
       "id": "ledbar",
       "group": "Homelab rack",
       "name": "Rack status LED bar",
