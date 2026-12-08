@@ -40,7 +40,7 @@ assert lines[0] == "1 print: 1 finished." and lines[-1] == "Dried PETG 6 h, PLA 
 assert workshop.week_lines(rows[1:], now) == ["Dried PETG 6 h, PLA 1.5 h."]   # a week of only drying still gets a recap
 assert workshop.week_lines(rows[3:], now) == []
 
-page = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read()
+page = "".join(open(_f, encoding="utf-8").read() for _f in sorted(__import__("glob").glob(os.path.join(os.path.dirname(__file__), "workshop", "*.*"))))
 assert "c.dried" in page and "dried ${m}" in page
 assert 'rec.drying ? "Dried for" : "Took"' in page and "rec.drying ? rec.duration_s : rec.printing_s" in page   # not "Took 0 min"
 assert '.test(sp.spool || "")' in page   # dried buttons also match Workshop's spool name, not only the head's loaded type

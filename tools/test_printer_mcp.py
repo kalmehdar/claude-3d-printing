@@ -543,12 +543,15 @@ os.unlink(_g.name)
 # the page's own script must parse (a stray // once cut a one-line function in half and the whole page stopped)
 import re as _re, shutil as _sh
 if _sh.which("node"):
-    _js = max(_re.findall(r"<script>(.*?)</script>", open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read(), _re.S), key=len)
-    with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False, encoding="utf-8") as _f:
-        _f.write(_js)
-    _r = subprocess.run(["node", "--check", _f.name], capture_output=True, text=True)
-    os.remove(_f.name)
-    assert _r.returncode == 0, "workshop.html script does not parse: " + _r.stderr[-300:]
+    import glob as _glob
+    _scripts = sorted(_glob.glob(os.path.join(os.path.dirname(__file__), "workshop", "*.js")))
+    assert len(_scripts) > 5, _scripts
+    for _js in _scripts:   # each of the page's scripts on its own: a broken one stops everything after it
+        _r = subprocess.run(["node", "--check", _js], capture_output=True, text=True)
+        assert _r.returncode == 0, os.path.basename(_js) + " does not parse: " + _r.stderr[-300:]
+    # every script the page loads exists, and every script in the folder is loaded
+    _page = open(os.path.join(os.path.dirname(__file__), "workshop", "index.html"), encoding="utf-8").read()
+    assert sorted(_re.findall(r'<script src="/([a-z0-9]+\.js)">', _page)) == sorted(os.path.basename(x) for x in _scripts)
 # Workshop's daily check: idle only, once per 20 h, backup into --config-backup, a push only for a new log fault
 with tempfile.TemporaryDirectory() as d:
     workshop.DAILY = os.path.join(d, "daily.json")

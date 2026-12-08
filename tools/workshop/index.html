@@ -1,0 +1,221 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#08090a">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Workshop">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" type="image/png" href="/icon-180.png">
+<title>Workshop</title>
+<link rel="stylesheet" href="/tokens.css">
+<link rel="stylesheet" href="/ui.css">
+</head>
+<body>
+<div class="app">
+  <nav class="side" aria-label="Sections">
+    <div class="brand"><span class="dot" id="conn"></span><span id="brandName">Workshop</span></div>
+    <button class="jump" id="jumpBtn" aria-label="Search or jump (Command K)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>Search or jump<kbd>⌘K</kbd></button>
+    <div class="navlabel">Printer</div>
+    <button class="tabbtn" data-tab="now" aria-current="page"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Now<span class="key">G N</span></button>
+    <button class="tabbtn" data-tab="queue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg>Queue<span class="count" id="qCount" hidden></span><span class="key">G Q</span></button>
+    <button class="tabbtn" data-tab="files"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 4h10l6 6v10H4z"/><path d="M14 4v6h6"/></svg>Files<span class="key">G F</span></button>
+    <button class="tabbtn" data-tab="designs"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg>Designs<span class="key">G D</span></button>
+    <button class="tabbtn" data-tab="printer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 9V3h12v6"/><rect x="3" y="9" width="18" height="9" rx="2"/><path d="M7 18v3h10v-3"/><path d="M17 13h.01"/></svg>Printer<span class="key">G P</span></button>
+    <button class="tabbtn" data-tab="history"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 8v4l3 2"/></svg>History<span class="key">G H</span></button>
+    <div class="sidefoot"><a href="#" onclick="welcome(true);return false">New here?</a> · Press <kbd>?</kbd> for shortcuts</div>
+  </nav>
+  <main>
+    <div class="top"><h1 id="title">Now</h1><span class="pill" id="statePill">Connecting</span><span class="hstat" id="hStat"></span><span class="spacer"></span><span class="note" id="updated"></span><button class="btn sm ghost" id="alertBtn" title="A sound and a pop-up on this computer when a print finishes or pauses">Alerts off</button><button class="btn sm ghost" id="whoBtn" title="Who is using Workshop">You: ?</button></div>
+    <div class="banner" id="banner" hidden></div>
+
+    <section id="tab-now">
+      <div class="card pushrow" style="margin-bottom:12px;padding:12px 14px" id="pushCard" hidden><span><b>Phone alerts</b> <span class="note">when a print pauses, finishes or stops (free ntfy app)</span></span><span class="pacts"><a class="btn sm" id="pushLink" target="_blank" rel="noopener">Subscribe</a><button class="btn sm ghost" id="pushHide" title="Hide on this device">Hide</button></span></div>   <!-- top of Now until Subscribe or Hide is tapped (Khalid, 30 Nov) -->
+      <div class="grid now">
+        <div class="grid">
+          <div class="card" id="jobCard">
+            <div class="jhead"><span id="jIcon"></span><div class="fname" id="jobFile">Nothing printing</div><span class="chip" id="jPreset" hidden></span>
+              <span class="spacer"></span><b class="jpct" id="pct">-</b></div>
+            <div class="jbar" id="ring" role="progressbar" aria-label="Print progress"><i></i></div>
+            <div class="jsub"><span id="ringSub">idle</span><span id="kLayer"></span></div>
+            <div class="warm" id="warm" hidden></div>
+            <div class="why" id="why" role="status" hidden></div>
+            <div class="kv jkv">
+              <div><span>Time left</span><b id="kLeft">-</b></div>
+              <div><span>Finishes</span><b id="kEnd">-</b></div>
+              <div><span>Printing for</span><b id="kDur">-</b></div>
+              <div><span id="kFilL">Filament</span><b id="kFil">-</b></div>
+            </div>
+            <div class="actions" id="jobActions"></div>
+          </div>
+          <div class="card cam" id="camCard"><div class="camview"><img id="camImg" alt="Live camera inside the printer"><span class="stamp" id="camStamp">Camera</span>
+            <div class="camtools"><button class="btn sm" id="lightBtn" aria-pressed="false">Light</button><button class="btn sm" id="camFull" aria-label="Full screen camera">Full screen</button><button class="btn sm" id="screenBtn" hidden aria-label="The printer's own screen">Screen</button><button class="btn sm" id="viewBed" title="Raise the bed to the camera so the plate is in view (idle only)">Bed into view</button><button class="btn sm" id="lowerBed" title="Lower the bed without homing (idle only)">Lower bed</button><button class="btn sm" id="camMode" hidden aria-label="Switch between live video and stills">Stills</button></div></div>
+            <div class="pip" id="l3Card" hidden><div class="viewer" id="l3"></div><span class="stamp" id="l3Stamp">3D</span>
+              <div class="camtools"><button class="btn sm" id="l3Swap" aria-pressed="false" aria-label="Show the 3D view large">Large</button><button class="btn sm" id="l3Reset" aria-label="Back to the starting view">Reset</button></div></div></div>
+          <div class="card" id="lastCard" hidden><h2>Last print</h2><div id="lastBox"></div></div>
+        </div>
+        <div class="grid" style="align-content:start">
+          <div class="card"><div class="chead"><h2>Heads</h2><span class="temps" id="temps"></span></div><div class="slots" id="slots"></div><div class="note buy" id="buyList" hidden></div></div>
+          <div class="card"><h2>Up next</h2><div id="nextUp" class="note">Nothing queued.</div></div>
+          <div class="card" id="partsCard" hidden><h2>Parts on the bed</h2>
+            <img id="partsMap" alt="The bed from above with each part's outline" style="width:100%;max-width:320px;border-radius:8px;display:block;margin:0 auto 10px;background:#121316">
+            <div class="list" id="partsList"></div>
+            <p class="note" style="margin:10px 0 0">One part going wrong? Cancel just that part and the rest keep printing. You see it marked first.</p></div>
+          <div class="card" id="alertsCard" hidden><h2>Printer warnings</h2><div id="alerts" class="list"></div></div>
+          <details class="card fold" id="framesCard" hidden><summary><h2>Layer photos</h2></summary>
+            <img id="frImg" alt="" style="width:100%;border-radius:10px;display:block;aspect-ratio:16/9;object-fit:cover;background:#000">
+            <input type="range" id="frRange" min="0" max="0" value="0" aria-label="Scroll through the layer photos" style="width:100%;margin:10px 0 4px">
+            <div class="note" id="frInfo"></div>
+            <div class="note" id="pwInfo" hidden></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center"><select id="frJob" aria-label="Which print" hidden></select>
+              <button class="btn sm" id="frPlay" hidden>Play timelapse</button><a class="btn sm ghost" id="frSave" hidden download>Download video</a></div></details>
+          <div class="card"><h2>Recent activity</h2><div id="activity" class="note">Nothing yet.</div></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-queue" hidden>
+      <div class="card qcard">
+        <div class="chead"><h2>Queue</h2><span class="chip" id="qState"></span><span class="spacer"></span>
+          <button class="btn sm" id="qPause">Hold</button><button class="btn sm primary" id="qStart">Start queue</button></div>
+        <p class="note" id="planNote"></p>
+        <div class="list" id="qList"></div>
+        <p class="foot">The next job starts when the printer is free. Starting always asks for an empty bed first.</p>
+      </div>
+      <div class="card rqcard">
+        <div class="chead"><h2>Requests</h2><span class="foot">Waits here with your name until someone takes it</span></div>
+        <div class="rqform">
+          <input id="rqWhat" list="rqDesigns" placeholder="What to print, e.g. a design name" aria-label="What to print"><datalist id="rqDesigns"></datalist>
+          <input id="rqQty" type="number" min="1" max="50" value="1" aria-label="How many">
+          <input id="rqColour" placeholder="Colour" aria-label="Colour">
+          <input id="rqNote" placeholder="Note (optional)" aria-label="Note">
+          <button class="btn primary" id="rqAdd">Ask</button></div>
+        <div class="list" id="rqList"></div></div>
+    </section>
+
+    <section id="tab-files" hidden>
+      <label class="drop" id="drop">Drop a sliced .gcode to send it, or an <b>.stl</b> or <b>.3mf</b> to slice it here. Or <u>choose a file</u>.
+        <input type="file" id="fileIn" accept=".gcode,.gco,.g,.stl,.3mf" hidden multiple></label>
+      <div class="toolbar ftools"><input type="search" id="fSearch" placeholder="Search files" aria-label="Search files"><button class="btn" id="fRefresh" aria-label="Refresh the file list" title="Refresh">↻</button>
+        <span class="seg" role="group" aria-label="View"><button class="btn sm" data-fview="list" aria-pressed="true">List</button><button class="btn sm" data-fview="grid" aria-pressed="false">Grid</button></span></div>
+      <div class="cards" id="fCards"></div>
+    </section>
+
+    <section id="tab-designs" hidden>
+      <p class="note" id="dIntro"></p>
+      <div class="toolbar dtools"><input type="search" id="dSearch" placeholder="Search designs" aria-label="Search designs"><select id="dBench" aria-label="Which designs"></select>
+        <select id="dState" aria-label="Which state"><option value="">Any state</option><option value="ready">Ready</option><option value="check">Check first</option><option value="later">Later</option></select>
+        <select id="dGroup" aria-label="Group by"><option value="use">By use</option><option value="state">By state</option></select>
+        <span class="seg" role="group" aria-label="View"><button class="btn sm" data-view="list" aria-pressed="true">List</button><button class="btn sm" data-view="grid" aria-pressed="false">Grid</button></span></div>
+      <div class="cards" id="dCards"></div>
+    </section>
+
+
+    <section id="tab-printer" hidden>
+      <div class="grid now">
+        <div class="grid" style="align-content:start">
+          <div class="card" id="ctlCard"><div class="chead"><h2>Controls</h2><a class="note" href="http://192.168.1.237/" target="_blank" rel="noopener">Fluidd ↗</a></div>
+            <div class="ctrls">
+              <button class="btn" data-ctl="light">Light</button>
+              <button class="btn mv" data-ctl="heaters">Heaters off</button>
+              <button class="btn mv" data-ctl="home">Home</button>
+              <button class="btn mv" data-ctl="motors">Motors off</button>
+              <button class="btn mv" data-ctl="view">Bed into view</button>
+            </div>
+            <p class="note lockmsg">Moving, heating and homing are hidden while a print runs. The light and the part fan still work.</p>
+            <div class="sub mv">Move <span class="note">(idle and homed; the bed never comes closer than 20 mm over the last print)</span></div>
+            <div class="jog mv">
+              <div class="pad"><span></span><button class="btn" data-jog="y,1" aria-label="Head back">Y+</button><span></span>
+                <button class="btn" data-jog="x,-1" aria-label="Head left">X−</button><button class="btn" data-jog="home" aria-label="Home">⌂</button><button class="btn" data-jog="x,1" aria-label="Head right">X+</button>
+                <span></span><button class="btn" data-jog="y,-1" aria-label="Head forward">Y−</button><span></span></div>
+              <div class="zcol"><button class="btn" data-jog="z,-1" aria-label="Bed up">Bed up</button><button class="btn" data-jog="z,1" aria-label="Bed down">Bed down</button></div>
+              <div class="steps" role="group" aria-label="Step size"></div>
+            </div>
+            <div class="sub mv">Heat</div>
+            <div class="ctrls mv"><select id="hHeater" aria-label="Heater"><option>T0</option><option>T1</option><option>T2</option><option>T3</option><option value="bed">Bed</option></select>
+              <input id="hTemp" type="number" inputmode="numeric" min="0" max="300" placeholder="°C" aria-label="Temperature" style="width:80px">
+              <button class="btn" id="hSet">Set</button><button class="btn" id="hOff">Off</button>
+              <button class="btn sm ghost" data-preset="245">PETG 245</button><button class="btn sm ghost" data-preset="220">PLA 220</button><button class="btn sm ghost" data-preset="80" data-bed="1">Bed 80</button></div>
+            <div class="sub">Fans</div>
+            <div id="fanRow"></div>
+            <p class="foot">Load and unload are on each head in Now.</p></div>
+          <div class="card" id="maintCard"><div class="chead"><h2>Maintenance</h2><span class="foot">Snapmaker&#39;s U1 schedule</span></div><div class="list" id="maintList"></div></div>
+          <div class="card" id="dryCard"><h2>Dry filament</h2>
+            <div class="ctrls"><select id="dryMat" aria-label="Filament"><option value="PLA">PLA, bed 55 °C</option><option value="PETG">PETG, bed 65 °C</option></select>
+              <select id="dryHours" aria-label="How long"></select><button class="btn" id="dryGo">Queue drying run</button></div>
+            <p class="note" style="margin:10px 0 0">Heats the bed with the spools standing on it, then turns it off. It never moves the head or the bed. It goes in the queue: starting it still asks for the bed check, and nothing starts by itself.</p></div>
+          <div class="card" id="calCard"><h2>Calibrate</h2><div class="ctrls" id="calBtns"></div>
+            <p class="note" style="margin:10px 0 0">Each one homes first if needed, moves the head and bed, and writes its result in the console below. The plate must be clear. Only needed when prints come out wrong or after moving the printer.</p></div>
+          <details class="card fold" id="conCard"><summary><h2>Console <span class="note" style="font-weight:400">· the printer's messages, for experts</span></h2></summary><pre id="conLog" class="console" aria-live="polite">Loading...</pre>
+            <p class="foot" style="margin:6px 0 0">Workshop's own head moves are left out.</p>
+            <form id="conForm" class="ctrls" style="margin-top:8px"><input id="conIn" placeholder="One G-code command, e.g. M114" aria-label="G-code command" autocomplete="off" spellcheck="false" style="flex:1;min-width:160px"><button class="btn">Send</button></form></details>
+          <div class="card"><h2>Bed mesh</h2><div id="meshBox" class="note">Loading...</div></div>
+        </div>
+        <div class="grid" style="align-content:start">
+          <div class="card"><h2>Live</h2><div id="liveBox" class="note">Collecting readings: the charts fill while this page is open.</div></div>
+          <div class="card" id="detCard" hidden><div class="chead"><h2>Spaghetti detector</h2><span class="note" id="detState"></span></div>
+            <p class="note" style="margin:0 0 10px">The printer's own camera pauses a print when it sees loose strands. Off for a print it keeps stopping by
+              mistake; it stays as set until changed back.</p>
+            <div class="ctrls"><span class="seg" role="group" aria-label="Detector"><button class="btn sm" data-det="on">On</button><button class="btn sm" data-det="off">Off</button></span>
+              <span class="seg" role="group" aria-label="Sensitivity"><button class="btn sm" data-dets="low">Low</button><button class="btn sm" data-dets="high">High</button></span></div></div>
+          <div class="card"><h2>Watch</h2><div class="ctrls"><button class="btn" id="wCam">Live camera</button><button class="btn" id="wScreen">Printer screen</button><button class="btn" id="wLapse">Timelapses</button></div></div>
+          <div class="card"><h2>Temperatures, last 20 minutes</h2><div id="tempBox" class="note">Loading...</div></div>
+          <div class="card" id="spoolCard"><h2>Spools</h2><div id="spoolBox" class="note">Loading...</div></div>
+          <details class="card fold" id="calHistCard" open><summary><h2>Calibration</h2></summary>
+        <p class="note">Make a test for one head, print it, then tap the number of the best piece. It is recorded with a photo, and
+          Claude opens the change to that filament's slicing profile as a pull request.</p>
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px;margin:12px 0 4px">
+          <select id="ctTest" aria-label="Which test"><option value="pressure-advance">Pressure advance (8 boxes)</option>
+            <option value="flow-ratio">Flow ratio (9 tiles)</option><option value="temperature">Temperature (5 bands)</option></select>
+          <select id="ctHead" aria-label="Which head"></select>
+          <button class="btn primary" id="ctMake">Make test</button></div>
+        <p class="note" id="ctNote" style="margin:4px 0 0">Slicing takes a minute or two. It goes on the printer, not started.</p>
+        <div id="calWizard" style="margin:12px 0 14px"></div>
+        <p class="note" style="margin:0 0 6px">Other tests (max flow, retraction): record the value by hand.</p>
+        <div class="toolbar" style="flex-wrap:wrap;gap:8px">
+          <select id="calTest" aria-label="Which test"></select>
+          <input id="calFil" placeholder="Filament, e.g. SUNLU PETG white" aria-label="Filament" style="min-width:180px">
+          <input id="calVal" placeholder="Value picked, e.g. 240" aria-label="Value picked" style="width:150px">
+          <input id="calNote" placeholder="Note (optional)" aria-label="Note" style="flex:1;min-width:160px">
+          <button class="btn primary" id="calSave">Record</button></div>
+        <div class="list" id="calList"></div></details>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-history" hidden>
+      <div class="stats" id="hStats"></div>
+      <div class="card" id="weekCard" hidden style="margin-bottom:16px"><div class="chead"><h2>Last 7 days</h2><span class="foot">Sunday 19:00 to your phone</span></div><div id="weekBox"></div></div>
+      <div class="list" id="hList" style="margin-bottom:16px"></div>
+      <details class="card fold" id="galCard" hidden style="margin-bottom:16px" open><summary><h2>Finished parts</h2></summary><div class="cards gal" id="galBox"></div></details>
+      <details class="card fold" id="tlCard" hidden style="margin-bottom:16px"><summary><h2>Printer timelapses</h2></summary><div id="tlBox"></div></details>
+      <details class="card fold" id="costCard" hidden style="margin-bottom:16px"><summary><h2>Filament and cost</h2></summary><div id="costBox"></div></details>
+      <details class="card fold" id="accCard" hidden style="margin-bottom:16px"><summary><h2>Slicer against the printer</h2></summary><div class="note" id="accInfo"></div></details>
+
+    </section>
+  </main>
+</div>
+
+<dialog id="sheet"><div class="sheet-h"><h3 id="sheetTitle"></h3><button class="btn ghost sm" id="sheetClose" aria-label="Close">Close</button></div><div class="sheet-b" id="sheetBody"></div></dialog>
+<aside id="panel" hidden aria-label="Details"><div class="ph"><span id="pIcon"></span><span class="id" id="pId"></span><span class="sp"></span><span class="note">↑ ↓ to move</span><button class="btn sm ghost" id="pClose" aria-label="Close details">Close <kbd>Esc</kbd></button></div><div class="pb" id="pBody"></div></aside>
+<dialog id="cmdk" aria-label="Command menu"><input id="cmdkIn" placeholder="Type a command or search…" aria-label="Command" autocomplete="off" spellcheck="false"><div id="cmdkList" role="listbox"></div></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/STLLoader.js"></script>
+<script src="/core.js"></script>
+<script src="/now.js"></script>
+<script src="/queue.js"></script>
+<script src="/files.js"></script>
+<script src="/viewer3d.js"></script>
+<script src="/designs.js"></script>
+<script src="/history.js"></script>
+<script src="/activity.js"></script>
+<script src="/printer.js"></script>
+<script src="/start.js"></script>
+</body>
+</html>

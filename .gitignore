@@ -13,3 +13,4 @@ drc.json
 *-backups/
 *.erc
 *_sklib.py
+tools/.workshop-replay/

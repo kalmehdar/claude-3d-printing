@@ -4,7 +4,7 @@
     python tools/workshop.py --printer 192.168.1.50 --bench examples/bench.json --bench ~/my-designs/bench.json --profile u1
 
 What it serves:
-    /                     the Workshop page (tools/workshop.html)
+    /                     the Workshop page (tools/workshop/index.html, its .css and .js beside it)
     /moonraker/<path>     the printer's Moonraker API, passed through (so the page works from a phone, and later over a VPN)
     /cam.jpg              the printer's camera still (Snapmaker U1 stock firmware: /server/files/camera/monitor.jpg)
     /bench/<n>/<path>     the designs' STLs and sources from bench n, read only
@@ -39,6 +39,21 @@ import urllib.parse
 import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
+PAGE = os.path.join(TOOLS, "workshop")   # the page: index.html, its stylesheets and scripts (docs/workshop-ui.md)
+_PAGE_TYPES = {".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
+
+
+def page_asset(path):
+    """(file, content type) for /<name>.css or /<name>.js in tools/workshop/, else None. One flat folder, no
+    subpaths, so nothing outside it can be named."""
+    name = path.lstrip("/")
+    ext = os.path.splitext(name)[1]
+    if ext not in _PAGE_TYPES or "/" in name or "\\" in name or name.startswith("."):
+        return None
+    f = os.path.join(PAGE, name)
+    return (f, _PAGE_TYPES[ext]) if os.path.isfile(f) else None
+
+
 REPO = os.path.dirname(TOOLS)
 sys.path.insert(0, TOOLS)
 
@@ -2098,7 +2113,7 @@ NEAR_COLOURS = {("grey", "black"), ("grey", "white"), ("orange", "red"), ("orang
 
 def colour_word(rgba):
     """The plain colour a printer-reported colour reads as ("E2DEDBFF" -> "white", "080A0DFF" -> "black"), else "".
-    Mirrors colourWord in workshop.html."""
+    Mirrors colourWord in workshop/now.js."""
     import colorsys
     try:
         h, s, v = colorsys.rgb_to_hsv(*(int(str(rgba)[i:i + 2], 16) / 255 for i in (0, 2, 4)))
@@ -2117,7 +2132,7 @@ def spool_mismatch(name, printer_type, rgba=""):
     head, else "": a spool swapped on the printer's screen without New spool leaves grams and open days counting the old
     one (29 Nov: T0/T1 by material; 7 Dec: white and black PETG swapped between T2 and T3, so the spool check counted the
     black spool's 438 g for the white one, which ran out after 48 g). Materials come back upper case, colours lower case.
-    Mirrors spoolMismatch in workshop.html."""
+    Mirrors spoolMismatch in workshop/now.js."""
     said = re.search(r"\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b", str(name or "").upper())
     t = re.sub(r"^NYLON", "PA", str(printer_type or "").upper())
     if said and t and t != "NONE" and not t.startswith(said.group(1).replace("NYLON", "PA")):   # NONE: no type set on the printer
@@ -3607,8 +3622,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if urllib.parse.urlparse(p).path == "/mcp":
             return self.mcp()
         if urllib.parse.urlparse(p).path in ("/", "/index.html"):
-            return self.send(200, open(os.path.join(TOOLS, "workshop.html"), "rb").read(), "text/html; charset=utf-8",
+            return self.send(200, open(os.path.join(PAGE, "index.html"), "rb").read(), "text/html; charset=utf-8",
                              {"Cache-Control": "no-cache"})   # an updated page shows on the next load, not a cached copy
+        asset = page_asset(urllib.parse.urlparse(p).path)
+        if asset:   # the page's own stylesheets and scripts (tools/workshop/), checked on every load like the page
+            return self.send(200, open(asset[0], "rb").read(), asset[1], {"Cache-Control": "no-cache"})
         if p.startswith("/moonraker/"):
             path = p[len("/moonraker"):]
             if not proxy_allowed(self.command, path):
