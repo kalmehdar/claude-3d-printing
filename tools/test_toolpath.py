@@ -92,7 +92,7 @@ except ValueError as e:
 
 node = shutil.which("node")
 if node:   # the page's own decoder: segments and layer starts as the 3D view uses them
-    html = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read()
+    html = "".join(open(_f, encoding="utf-8").read() for _f in sorted(__import__("glob").glob(os.path.join(os.path.dirname(__file__), "workshop", "*.*"))))
     fn = re.search(r"function decodeToolpath\(buf\) \{.*?\n\}\n", html, re.S).group(0)
     js = (fn + "\nconst THREE = {Color: class { constructor(h) { this.r = 1; this.g = 0; this.b = 0; } }};\n"
           "const S = {colours: ['#fff', '#000']};\n"

@@ -95,7 +95,7 @@ assert dry({name: hand, copy: hand})[0] == 409 and not uploads
 assert dry({}, queue="ready")[0] == 409 and not uploads
 
 # the page: Start print really posts (a comment once swallowed the else branch, #106 review)
-page = open(os.path.join(os.path.dirname(__file__), "workshop.html"), encoding="utf-8").read()
+page = "".join(open(_f, encoding="utf-8").read() for _f in sorted(__import__("glob").glob(os.path.join(os.path.dirname(__file__), "workshop", "*.*"))))
 start = next(x for x in page.splitlines() if "/printer/print/start?filename=" in x and "if (viaQueue)" in x)
 assert "//" not in start.split("/printer/print/start?filename=")[0].split("if (viaQueue)")[1], start
 print("ok route")
