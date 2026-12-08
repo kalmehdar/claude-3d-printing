@@ -146,6 +146,7 @@ $("#bedZ").onclick = async () => {
       <div class="bedz-now"><span class="lbl">Bed at</span><b id="bzNow"></b><span class="note" id="bzSrc"></span></div>
       <div class="actions bedz-steps">${steps.map(([d, w]) => `<button class="btn" data-by="${d}">${w}</button>`).join("")}</div>
       <div class="bedz-go"><input id="bzTo" type="number" inputmode="decimal" step="0.5" aria-label="Go to Z, in mm" placeholder="Z in mm"><button class="btn primary" id="bzGo">Go</button></div>
+      <div class="actions" id="bzHomeRow" hidden><button class="btn primary" id="bzHome">Home the printer</button></div>
       <p class="note" id="bzRange"></p>
       <p class="note">Up brings the bed towards the head. Nothing homes and the head does not move. Workshop keeps the bed 20 mm above the last print until someone taps "I took it off", and 10 mm after.</p></div>`);
   const draw = v => {
@@ -154,7 +155,8 @@ $("#bedZ").onclick = async () => {
       : "Nobody knows since the last print: home once (the bed goes down first, away from the head)";
     $("#bzRange").textContent = `It can go from Z ${v.min} (closest to the head) to Z ${v.max}.`
       + (v.part_unknown ? " Something may be on the plate and its height is unknown, so it only goes down until someone taps \"I took it off\"." : "");
-    b.querySelectorAll("button").forEach(x => x.disabled = v.z == null);
+    b.querySelectorAll("button:not(#bzHome)").forEach(x => x.disabled = v.z == null);
+    $("#bzHomeRow").hidden = v.z != null;
   };
   draw(h);
   let busy = false;
@@ -166,6 +168,9 @@ $("#bedZ").onclick = async () => {
     busy = false;
   };
   b.querySelectorAll("[data-by]").forEach(x => x.onclick = () => go({by_mm: +x.dataset.by}));
+  b.querySelector("#bzHome").onclick = () => confirmSheet("Home the printer?",
+    "The bed goes down first, away from the head, then the head moves to its corner. Take anything tall off the plate first. After that the bed height is known and the buttons work.",
+    "Home", async () => { await gcode("G28"); toast("Homed: the bed height is known"); $("#bedZ").click(); });
   b.querySelector("#bzTo").onkeydown = e => { if (e.key === "Enter") b.querySelector("#bzGo").click(); };
   b.querySelector("#bzGo").onclick = () => { const z = parseFloat(b.querySelector("#bzTo").value); if (!isFinite(z)) return toast("Type a height in mm", true); go({z_mm: z}); };
 };
