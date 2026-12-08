@@ -105,11 +105,19 @@ assert w.move_bed(by=10)["z"] == 160.0
 s = fake(last_height=None)
 assert w.move_bed(by=-10, tallest=40)["z"] == 150.0
 
-# a remembered Z from before the last job ended is not trusted: refuse, home instead (review P1)
+# once a job ends (or Workshop restarts, or a move fails) the height is forgotten: refuse, home instead (review P1)
 w.bed("clear")
 w.remember_z(30)
-s = fake(end_time=w.time.time() + 60)
+w.forget_z()
+s = fake()
 assert w.bed_height()["z"] is None and refused(ValueError, by=50) and s == []
+# the watcher's own readings: only while homed and not printing
+s = fake(homed="xyz", z=33.0, state="printing")
+w.remember_z()
+assert w.trusted_z() is None
+s = fake(homed="xyz", z=33.0)
+w.remember_z()
+assert w.trusted_z() == 33.0
 
 # one move at a time: a second while one runs is refused, never stacked (review P0)
 w.remember_z(100)
@@ -125,7 +133,8 @@ try:
     raise AssertionError("no error")
 except OSError:
     pass
-assert s[-1] == "M84" and not w.BED_LOCK.locked(), s
+assert s[-1] == "M84" and not w.BED_LOCK.locked() and w.trusted_z() is None, s   # and the height is forgotten
+w.remember_z(100)
 # ...but never under a print that started meanwhile
 s = fake(fail_on="G1 ", state_after="printing")
 try:
@@ -133,4 +142,51 @@ try:
 except OSError:
     pass
 assert "M84" not in s, s
+w.remember_z(100)
+
+# an unknown part: tallest_mm 0 does not unlock raising
+w.bed("part waiting", file="dry.gcode")
+s = fake(last_height=None)
+assert refused(ValueError, by=-10, tallest=0) and s == []
+w.bed("clear")
+
+# the lift after a print never waits on a bed move, and never runs once someone has found the bed (review P0)
+def fake_lift(homed="", state="complete"):
+    sent = []
+
+    def moonraker(method, path, timeout=None):
+        if path.startswith("/server/files/metadata"):
+            return io.BytesIO(json.dumps({"result": {"object_height": 30.0}}).encode())
+        if path.startswith("/printer/objects/query"):
+            return io.BytesIO(json.dumps({"result": {"status": {"print_stats": {"state": state}, "idle_timeout": {"state": "Idle"},
+                                                                 "toolhead": {"homed_axes": homed}}}}).encode())
+        sent.append(urllib.parse.unquote(path.split("script=", 1)[1]))
+        return io.BytesIO(b"{}")
+    w.moonraker = moonraker
+    return sent
+
+
+w.forget_z()
+assert w.BED_LOCK.acquire(blocking=False)
+s = fake_lift()
+assert w.lift_after_print("a.gcode", wait=1) is None and s == [], s   # a move is running: leave it
+w.BED_LOCK.release()
+w.remember_z(50)   # someone homed and raised the bed since PRINT_END
+s = fake_lift()
+assert w.lift_after_print("a.gcode", wait=1) is None and s == [], s
+w.forget_z()
+s = fake_lift()
+assert w.lift_after_print("a.gcode", wait=1) == w.view_height(30.0) and s[0] == "SET_KINEMATIC_POSITION Z=200", s
+
+# view_bed: a smaller tallest_mm can't lower the gap over a part still on the plate
+w.bed("part waiting", file="a.gcode")
+s = fake(last_height=60.0)
+w.remember_z(200)
+v = w.view_bed(tallest=0)
+assert v["z"] == 60.0 + w.VIEW_GAP, (v, s)
+try:
+    w.view_bed(tallest=True)
+    raise AssertionError("took true as a height")
+except ValueError:
+    pass
 print("bed height checks passed")

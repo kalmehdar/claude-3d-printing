@@ -10,6 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import workshop as w  # noqa: E402
 
 w.record = lambda *a, **k: None
+import tempfile  # noqa: E402
+w.LAST_Z = os.path.join(tempfile.mkdtemp(), "last-z.json")   # never the real one in the home folder
+w.forget_z()   # a print has just ended: nobody has found the bed since
 
 
 def fake(height, homed=""):
