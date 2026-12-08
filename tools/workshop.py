@@ -4296,8 +4296,9 @@ def main():
     ap.add_argument("--people", default=os.environ.get("WORKSHOP_PEOPLE", ""),
                     help="first names offered as one-tap buttons for who is using the page, comma separated (or WORKSHOP_PEOPLE); "
                          "anyone else types theirs")
-    ap.add_argument("--shelf", help="the family shelf: a JSON list of {title, file, note}, tried and tested prints anyone can "
-                                     "ask for, shown first on Designs")
+    ap.add_argument("--shelf", default=os.environ.get("WORKSHOP_SHELF"),
+                    help="the family shelf (or WORKSHOP_SHELF): a JSON list of {title, file, note}, tried and tested prints "
+                         "anyone can ask for, shown first on Designs")
     ap.add_argument("--verbose", action="store_true")
     a = ap.parse_args()
     if not a.printer:
