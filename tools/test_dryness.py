@@ -24,6 +24,16 @@ assert w.damp_heads({"filament_type": "PETG", "filament_weight": [20.0]}, {}, no
 assert w.spool_mismatch("SUNLU PETG white", "PLA") == "PETG" and w.spool_mismatch("PETG", "PETG") == ""
 assert w.spool_mismatch("Generic PLA", "NONE") == "" and w.spool_mismatch("Nylon white", "PA") == "" and w.spool_mismatch("PA12", "NYLON") == ""
 assert w.spool_mismatch("Generic", "PLA") == "" and w.spool_mismatch("PLA+ white", "PLA") == "" and w.spool_mismatch("PA12", "PA12-CF") == ""
+# colour: a swap between two heads of the same material (7 Dec: white and black PETG on T2 and T3)
+assert w.colour_word("E2DEDBFF") == "white" and w.colour_word("080A0DFF") == "black" and w.colour_word("C8102EFF") == "red"
+assert w.colour_word("F4C032FF") == "yellow" and w.colour_word("808080") == "grey" and w.colour_word("") == ""
+assert w.spool_mismatch("SUNLU PETG black", "PETG", "F2F2F2FF") == "black" and w.spool_mismatch("SUNLU PETG white", "PETG", "F2F2F2FF") == ""
+assert w.spool_mismatch("SUNLU PETG white", "PLA", "080A0DFF") == "PETG", "the material is said first"
+assert w.spool_mismatch("PETG grey", "PETG", "1C1C1CFF") == "" and w.spool_mismatch("PLA orange", "PLA", "C8102EFF") == "", "a shade apart"
+assert w.spool_mismatch("Generic PETG", "PETG", "080A0DFF") == "" and w.spool_mismatch("PETG black", "PETG") == "", "nothing to compare"
+c = w.spool_notes({"T3": {"spool": "SUNLU PETG black", "start_g": 618, "used_g": 180}}, ["PETG"] * 4, now=now,
+                  colours=["", "", "", "F2F2F2FF"])
+assert "WRONG RECORD? it says black, the printer reports white" in c[0], c
 n = w.spool_notes({"T0": {"spool": "SUNLU PETG white", "start_g": 1000, "used_g": 300, "since": now - 9 * DAY},
                    "T1": {"spool": "PETG black", "start_g": 1000, "used_g": 0, "since": now - 9 * DAY},
                    "T3": {"spool": "PLA", "start_g": 500, "used_g": 0, "since": now - DAY}}, ["PLA", "PETG", "PLA", "PLA"], now=now)

@@ -134,7 +134,8 @@ def t_status(_):
         pass
     try:   # grams left on each head's spool (Workshop counts what each print really used)
         import workshop
-        left = workshop.spool_notes(http("GET", "/api/spools").get("heads", {}), tc.get("filament_type") or [])
+        left = workshop.spool_notes(http("GET", "/api/spools").get("heads", {}), tc.get("filament_type") or [],
+                                    colours=tc.get("filament_color_rgba") or [])
         if left:
             lines.append("Spools: " + "; ".join(left))
     except (RuntimeError, KeyError, ValueError, TypeError):   # TypeError: a record with no start weight leaves the line out

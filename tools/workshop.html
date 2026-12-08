@@ -877,11 +877,12 @@ function render() {
     const fs = feedState(i), loaded = fs ? fs.cls !== "empty" : (!tc.filament_exist || tc.filament_exist[i]);
     const canUnload = !active && (fs ? fs.cls === "in" : loaded && tc.filament_exist) && !(tc.filament_soft || [])[i];
     const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g)) : null;
-    const odd = sp && loaded ? spoolMismatch(sp.spool, (tc.filament_type || [])[i]) : "";
+    const rgba = (tc.filament_color_rgba || [])[i], odd = sp && loaded ? spoolMismatch(sp.spool, (tc.filament_type || [])[i], rgba) : "";
+    const says = odd === odd.toUpperCase() ? (tc.filament_type || [])[i] : colourWord(rgba);   // materials come back upper case, colours lower
     const dry = sp && !odd ? dryness(sp, (tc.filament_type || [])[i]) : null;
     const acts = `${!active ? `<button class="btn sm ghost" data-setfil="${i}">Set</button><button class="btn sm${odd ? "" : " ghost"}" data-newspool="${i}">New spool</button>${sp ? `<button class="btn sm ghost" data-weigh="${i}">Weigh</button><button class="btn sm ghost" data-dried="${i}">Dried</button>` : ""}` : ""}${canUnload ? `<button class="btn sm ghost" data-unload="${i}">Unload</button>` : ""}${!active && fs && fs.cls === "parked" ? `<button class="btn sm ghost" data-load="${i}">Load</button>` : ""}`;
     return `<div class="slot${on ? " active" : ""}"><span class="swatch" style="background:${loaded ? S.colours[i] || "#555" : "transparent"}"></span>
-      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.raw] || FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.raw] || FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc((tc.filament_type || [])[i])}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc((tc.filament_type || [])[i])}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
+      <div class="hname"><b>T${i}</b> ${loaded ? esc((tc.filament_type || [])[i] || "?") : "Empty"}<small>${loaded ? esc((tc.filament_sub_type || [])[i] || "") : ""}${fs ? (FEED_TIP[fs.raw] || FEED_TIP[fs.cls] ? `<button type="button" class="state tip ${fs.cls}" data-tip="${esc(FEED_TIP[fs.raw] || FEED_TIP[fs.cls])}">${esc(fs.word)}</button>` : `<span class="state ${fs.cls}">${esc(fs.word)}</span>`) : ""}${odd ? `<button type="button" class="dry damp tip" data-tip="Workshop's spool record says ${esc(sp.spool)}, the printer reports ${esc(says)}. Spool changed? Press New spool with its weight. Printer wrong? Press Set. Until then grams left and open days are off.">${esc(odd)} or ${esc(says)}?</button>` : ""}${dry ? `<button type="button" class="dry tip${dry.damp ? " damp" : ""}" data-tip="${esc(dry.tip)}">${esc(dry.word)}</button>` : ""}</small></div>
       <span class="htemp${on ? " hot" : ""}">${Math.round(e.temperature || 0)}°<small>${e.target ? " / " + Math.round(e.target) + "°" : ""}</small></span>
       <span class="hg${odd ? " doubt" : sp && left < (S.spools.low_g || 200) ? " warn" : ""}" title="${sp ? esc(sp.spool) : ""}">${sp ? left + " g" : ""}</span>
       ${acts ? `<div class="hacts">${acts}</div>` : ""}</div>`; }).join("");
@@ -977,12 +978,27 @@ async function loadBed() { try { S.bed = await api("/api/bed"); } catch (e) { /*
   try { S.maint = await api("/api/maintenance"); } catch (e) { S.maint = []; }
   if (tab === "printer") renderMaint(); }   // opened straight on #printer, the card was drawn before the list came and stayed hidden
 async function loadSpools() { try { S.spools = await api("/api/spools"); } catch (e) { /* the head cards just leave grams out */ } }
-// the material Workshop's spool record names when the printer reports a different one ("PETG"), else "": a spool swapped
-// on the printer's screen without New spool here leaves grams and open days counting the old spool (29 Nov: T0/T1)
-function spoolMismatch(name, type) {
+// the material ("PETG") or colour ("black") Workshop's spool record names when the printer reports another, else "": a spool
+// swapped on the printer's screen without New spool here leaves grams and open days counting the old spool (29 Nov: T0/T1
+// by material; 7 Dec: white and black PETG swapped between T2 and T3). Mirrors spool_mismatch in workshop.py
+const COLOUR_WORDS = {white: "white", black: "black", grey: "grey", gray: "grey", silver: "grey", red: "red", orange: "orange",
+                      yellow: "yellow", green: "green", blue: "blue", purple: "purple", violet: "purple"};
+const NEAR_COLOURS = ["grey black", "grey white", "orange red", "orange yellow", "blue purple"];   // a shade apart, not a swap
+// the plain colour a printer-reported colour reads as ("E2DEDBFF" -> "white"), else "". Mirrors colour_word in workshop.py
+function colourWord(rgba) {
+  const c = String(rgba || "").slice(0, 6);
+  if (!/^[0-9a-f]{6}$/i.test(c)) return "";
+  const [r, g, b] = [0, 2, 4].map(k => parseInt(c.slice(k, k + 2), 16) / 255), v = Math.max(r, g, b), d = v - Math.min(r, g, b);
+  if (v < 0.25) return "black";
+  if (d / v < 0.15) return v > 0.8 ? "white" : "grey";
+  const h = (60 * (v === r ? (g - b) / d : v === g ? 2 + (b - r) / d : 4 + (r - g) / d) + 360) % 360;
+  return [[15, "red"], [38, "orange"], [70, "yellow"], [165, "green"], [255, "blue"], [330, "purple"], [361, "red"]].find(([top]) => h < top)[1];
+}
+function spoolMismatch(name, type, rgba) {
   const said = String(name || "").toUpperCase().match(/\b(PLA|PETG|TPU|ABS|ASA|PC|PA|NYLON|PVA|HIPS)\b/), t = String(type || "").toUpperCase().replace(/^NYLON/, "PA");
-  if (!said || !t || t === "NONE") return "";   // NONE: no type set on the printer, nothing to compare
-  return t.startsWith(said[1].replace("NYLON", "PA")) ? "" : said[1];
+  if (said && t && t !== "NONE" && !t.startsWith(said[1].replace("NYLON", "PA"))) return said[1];   // NONE: no type set on the printer
+  const col = (String(name || "").toLowerCase().match(/[a-z]+/g) || []).map(w => COLOUR_WORDS[w]).find(Boolean) || "", now = colourWord(rgba);
+  return !col || !now || col === now || NEAR_COLOURS.includes(col + " " + now) || NEAR_COLOURS.includes(now + " " + col) ? "" : col;
 }
 // how long a head's spool has been open since New spool or Dried, against its material's rule-of-thumb limit (server DRY_DAYS)
 function dryness(sp, mat) {
