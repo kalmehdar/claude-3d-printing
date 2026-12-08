@@ -46,6 +46,7 @@ CFG = {}
 BOOT = int(time.time())   # the page reloads itself when this changes (Workshop restarted; an old tab can wedge)
 SERVE = {".stl", ".scad", ".3mf", ".glb", ".json", ".png", ".jpg"}   # what /bench may hand out: design files only
 SLICE_SETS = {"infill": r"\d{1,3}", "walls": r"\d{1,2}", "supports": r"on|off", "prime-tower": r"on|off", "brim": r"auto_brim|outer_only|no_brim",
+              "brim-width": r"\d{1,2}(\.\d{1,2})?", "flush-infill": r"on|off", "flush-objects": r"on|off", "flush-support": r"on|off",
               "layer": r"0\.(08|12|16|2|20|24|28)", "wall-speed": r"[2-9]\d|1[0-9]\d|200", "wall-accel": r"[5-9]\d\d|[1-9]\d{3}"}
 # layer heights are whole Z steps on the U1 (1/75 mm): every one listed above is
 SKIP = {"host", "connection", "transfer-encoding", "content-length", "keep-alive", "content-encoding"}
@@ -205,6 +206,23 @@ GLUE = ("PETG on the smooth plate: put a thin layer of glue stick (Pritt Stick) 
         "glue=yes. Without it PETG can tear the plate's coating.")
 
 
+def slice_sets(asked, orca):
+    """The plain settings from SLICE_SETS, and the ones refused. OrcaSlicer's own name for one of them works too
+    (flush_into_infill=1 is flush-infill=on), with 1 and 0 for on and off."""
+    plain = {key: k for k, (key, _) in orca.ALIASES.items() if k in SLICE_SETS}
+    sets, bad = [], []
+    for s in asked:
+        k, _, v = str(s).partition("=")
+        k, v = plain.get(k.strip(), k.strip()), v.strip()
+        if SLICE_SETS.get(k) == r"on|off":
+            v = {"1": "on", "0": "off"}.get(v, v)
+        if k in SLICE_SETS and re.fullmatch(SLICE_SETS[k], v):
+            sets.append(f"{k}={v}")
+        else:
+            bad.append(str(s))
+    return sets, bad
+
+
 def slice_parts(d, parts, req):
     import make_3mf
     import orca
@@ -222,9 +240,12 @@ def slice_parts(d, parts, req):
         head_note = [{"part": label, "colour": c, "head": f"T{mapping[c.lower()]}", "loaded": heads[mapping[c.lower()]]["label"]}
                      for label, _, c in parts]
     preset = req.get("preset") or "standard"
-    # only the plain settings the page offers: anything else could reach OrcaSlicer keys such as post_process
-    sets = [s for s in (req.get("set") or []) if isinstance(s, str) and "=" in s
-            and s.split("=", 1)[0] in SLICE_SETS and re.fullmatch(SLICE_SETS[s.split("=", 1)[0]], s.split("=", 1)[1])]
+    # only the plain settings the page offers: anything else could reach OrcaSlicer keys such as post_process.
+    # Anything else is refused, not dropped: set=flush_into_infill=1 used to slice without it (8 Dec 2026).
+    sets, bad = slice_sets(req.get("set") or [], orca)
+    if bad:
+        return 400, {"error": f"Not sliced: Workshop does not take {', '.join(bad)} (an unknown name or a value out of range). "
+                     f"It takes {', '.join(SLICE_SETS)}.", "refused": bad}
     # prime 20 mm3 a head change by default (Khalid, 22 Nov); 45 when a pale part shares the plate with another colour,
     # where a short prime leaves specks of the last colour (one maker's ~50 tests, not yet proved on the U1)
     if len({c.lower() for _, _, c in parts}) > 1 and any(pale(c) for _, _, c in parts):

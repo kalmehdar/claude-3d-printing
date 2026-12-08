@@ -11,6 +11,15 @@ keys = {"sparse_infill_density", "enable_support", "wall_loops", "layer_height"}
 assert orca.parse_sets(["infill=30", "supports=on", "walls=4"], keys) == {"sparse_infill_density": "30%", "enable_support": "1", "wall_loops": "4"}
 assert orca.parse_sets(["layer_height=0.16", "supports=off"], keys) == {"layer_height": "0.16", "enable_support": "0"}
 assert orca.parse_sets(["brim=off", "ironing=on"], {"brim_type", "ironing_type"}) == {"brim_type": "no_brim", "ironing_type": "top"}
+# 8 Dec 2026: the U1 profile leaves brim_type and flush_into_* out at their defaults, so brim=outer_only was refused as unknown
+assert orca.parse_sets(["brim=outer_only", "brim-width=4", "flush-infill=on", "flush-objects=off", "flush-support=on"], keys) == {
+    "brim_type": "outer_only", "brim_width": "4", "flush_into_infill": "1", "flush_into_objects": "0", "flush_into_support": "1"}
+assert orca.parse_sets(["flush_into_infill=1"], keys) == {"flush_into_infill": "1"}   # OrcaSlicer's own name for a plain one
+header = "; brim_type = outer_only\n; flush_into_infill = 0\n; nozzle_temperature = 215,215\n; sparse_infill_density = 15%\n"
+assert orca.unapplied(header, {"brim_type": "outer_only", "nozzle_temperature": "215", "sparse_infill_density": "15%",
+                               "not_in_header": "1"}) == []
+assert orca.unapplied(header, {"flush_into_infill": "1", "nozzle_temperature": "220"}) == [
+    ("flush_into_infill", "1", "0"), ("nozzle_temperature", "220", "215,215")]   # slice_ refuses to hand that G-code back
 try:
     orca.parse_sets(["infil=5"], keys)
     raise AssertionError("a misspelt setting must be refused")
