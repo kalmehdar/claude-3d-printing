@@ -3235,7 +3235,8 @@ def shelf():
         if isinstance(r, dict) and str(r.get("title", "")).strip():
             f = os.path.basename(str(r.get("file") or ""))
             out.append({"title": str(r["title"]).strip()[:80], "file": f if f.lower().endswith(".gcode") else "",
-                        "note": str(r.get("note") or "").strip()[:160]})
+                        "note": str(r.get("note") or "").strip()[:160],
+                        "design": re.sub(r"[^A-Za-z0-9._-]", "", str(r.get("design") or ""))[:60]})   # a Make it yours design
     return out[:24]
 
 
