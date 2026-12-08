@@ -23,7 +23,7 @@ import urllib.request
 
 TOOLS = os.path.dirname(os.path.abspath(__file__))
 PAGE = os.path.join(TOOLS, "workshop")
-STORE = os.path.join(TOOLS, ".workshop-replay")
+STORE = os.environ.get("WORKSHOP_REPLAY_STORE") or os.path.join(TOOLS, ".workshop-replay")
 TABS = ["now", "queue", "files", "designs", "printer", "history"]
 RECORDED = ("/api/", "/moonraker/", "/cam.jpg", "/parts-map.png", "/gallery-photo/", "/frames/", "/timelapse/")
 
@@ -93,6 +93,7 @@ def record(base):
 
 class Replay(http.server.BaseHTTPRequestHandler):
     index = {}
+    people = None   # --people: the who-are-you names, as Workshop's own --people gives them
 
     def log_message(self, *a):
         pass
@@ -121,6 +122,8 @@ class Replay(http.server.BaseHTTPRequestHandler):
                 ctype += "; charset=utf-8"
             return self.send(200, open(os.path.join(PAGE, name), "rb").read(), ctype)
         k = key(self.path)
+        if k == "/api/boot" and self.people is not None:
+            return self.send(200, {"boot": "replay", "people": self.people}, "")
         hit = self.index.get(k) or next((v for kk, v in self.index.items() if kk.split("?")[0] == k.split("?")[0]), None)
         if not hit:
             return self.send(404, {"error": f"replay: nothing recorded for {k}"}, "")
@@ -138,10 +141,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--record", metavar="WORKSHOP_URL", help="record a live Workshop's GET answers (nothing is sent)")
     ap.add_argument("--port", type=int, default=8091)
+    ap.add_argument("--store", help="the recording folder (default tools/.workshop-replay); keep one per state, e.g. printing and idle")
+    ap.add_argument("--people", help="names for the who-are-you buttons, comma separated, like Workshop's --people")
     a = ap.parse_args()
+    global STORE
+    if a.store:
+        STORE = os.path.abspath(a.store)
     if a.record:
         return record(a.record)
     Replay.index = load_index()
+    if a.people is not None:
+        Replay.people = [n.strip() for n in a.people.split(",") if n.strip()]
     if not Replay.index:
         print("nothing recorded yet: run with --record http://<workshop>:8090 first (the page still loads, empty)")
     print(f"Workshop replay on http://localhost:{a.port} (read-only, {len(Replay.index)} recorded answers)")

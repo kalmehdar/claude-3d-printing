@@ -403,15 +403,22 @@ with tempfile.TemporaryDirectory() as d:
 # print requests: ask, take, finish; bad input refused
 with tempfile.TemporaryDirectory() as d:
     workshop.REQUESTS = os.path.join(d, "requests.json")
+    _pushed, _rp = [], workshop.request_push
+    workshop.request_push = lambda *a: _pushed.append(a)
     r = workshop.requests_({"what": "Switch rack mount", "qty": 2, "colour": "red"}, who="Mohamed")[0]
+    assert _pushed == [("Mohamed asked for a print", "2 x Switch rack mount in red. It is in Queue, Requests.")], _pushed
     assert r["id"] == 1 and r["state"] == "open" and r["who"] == "Mohamed"
     workshop.requests_({"id": 1, "state": "taken"}, who="Khalid")
     assert workshop.requests_()[0]["state"] == "taken" and workshop.requests_()[0]["by"] == "Khalid"
+    assert len(_pushed) == 1   # taking one tells nobody; finishing it tells the person who asked
+    workshop.requests_({"id": 1, "state": "done"}, who="Khalid")
+    assert _pushed[-1] == ("Ready to collect: Switch rack mount", "For Mohamed, printed by Khalid.", "good"), _pushed
     for bad in ({"what": " "}, {"what": "x", "qty": 99}, {"id": 7, "state": "done"}, {"id": 1, "state": "eaten"}):
         try:
             workshop.requests_(bad, who="x"); raise AssertionError(str(bad))
         except ValueError:
             pass
+    workshop.request_push = _rp
 # print log: one row appended to the end of the register's table, '?' where only a person knows
 with tempfile.TemporaryDirectory() as d:
     reg = os.path.join(d, "prints.md")

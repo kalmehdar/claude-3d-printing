@@ -350,3 +350,11 @@ pre.console{background:var(--panel2);border:1px solid var(--line);border-radius:
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .warm{font-size:12.5px;color:var(--dim);margin:2px 0 8px}.warm b{color:var(--text);font-weight:500}
 .slot .state.warn{color:var(--warn)}
+
+/* the printer is free (8 Dec): one line and two buttons instead of the job card's empty figures */
+.idlebox{margin-top:6px}.idlebox p{margin:0 0 10px}.idlebox .note{margin:10px 0 0;color:var(--faint);font-size:var(--fs-sm)}
+#jobCard.free :is(.jbar,.jkv,#pct,#ringSub,#kLayer){display:none}
+/* nobody has said who they are yet: the button asks, in ink */
+.top .btn.ask{background:var(--accent);color:var(--accent-ink);border-color:transparent}
+.actions.names .btn{min-width:88px}
+ol.steps{margin:0 0 4px;padding-left:20px}ol.steps li{margin:0 0 6px}

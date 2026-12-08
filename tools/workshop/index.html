@@ -45,6 +45,9 @@
               <span class="spacer"></span><b class="jpct" id="pct">-</b></div>
             <div class="jbar" id="ring" role="progressbar" aria-label="Print progress"><i></i></div>
             <div class="jsub"><span id="ringSub">idle</span><span id="kLayer"></span></div>
+            <div class="idlebox" id="jIdle" hidden><p>The printer is free. What would you like made?</p>
+              <div class="actions"><button class="btn primary" id="idleAsk">Ask for a print</button><button class="btn" id="idleReady">Pick something ready</button></div>
+              <p class="note">Asking puts it on the list with your name; whoever is home checks the bed and starts it.</p></div>
             <div class="warm" id="warm" hidden></div>
             <div class="why" id="why" role="status" hidden></div>
             <div class="kv jkv">
@@ -93,7 +96,7 @@
       <div class="card rqcard">
         <div class="chead"><h2>Requests</h2><span class="foot">Waits here with your name until someone takes it</span></div>
         <div class="rqform">
-          <input id="rqWhat" list="rqDesigns" placeholder="What to print, e.g. a design name" aria-label="What to print"><datalist id="rqDesigns"></datalist>
+          <input id="rqWhat" list="rqDesigns" placeholder="What do you want printed? e.g. a hook for the bathroom door" aria-label="What to print"><datalist id="rqDesigns"></datalist>
           <input id="rqQty" type="number" min="1" max="50" value="1" aria-label="How many">
           <input id="rqColour" placeholder="Colour" aria-label="Colour">
           <input id="rqNote" placeholder="Note (optional)" aria-label="Note">

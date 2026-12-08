@@ -1,21 +1,33 @@
 "use strict";
 /* ---------- who, head states, banner, alerts, activity ---------- */
 function who() { try { return localStorage.getItem("workshop-user") || ""; } catch (e) { return ""; } }
-function askWho(force) {
-  if (who() && !force) { $("#whoBtn").textContent = "You: " + who(); return; }
-  const b = openSheet("Who's using Workshop?", `<p class="note">So the activity log says who did what. Saved on this device only.</p>
-    <div class="actions"><button class="btn" data-w="Khalid">Khalid</button><button class="btn" data-w="Mohamed">Mohamed</button></div>
-    <div class="field" style="margin-top:12px"><label for="wOther">Someone else</label><input id="wOther" maxlength="24"></div>
+let PEOPLE = null;   // first names from Workshop's --people, one tap each (the names stay out of the page's code)
+const people = async () => PEOPLE || (PEOPLE = await api("/api/boot").then(b => b.people || []).catch(() => []));
+const nameButtons = (list, attr) => list.map(n => `<button class="btn" ${attr}="${esc(n)}">${esc(n)}</button>`).join("");
+function setWhoBtn() { const n = who(); $("#whoBtn").textContent = n ? "You: " + n : "Who are you?"; $("#whoBtn").classList.toggle("ask", !n); }
+async function askWho(force) {
+  setWhoBtn();
+  if (who() && !force) return;
+  const list = await people();
+  const b = openSheet("Who's using Workshop?", `<p class="note" style="margin-top:0">Tap your name, so the family can see who asked for or started a print. It is saved on this phone or computer only.</p>
+    ${list.length ? `<div class="actions names">${nameButtons(list, "data-w")}</div>` : ""}
+    <div class="field" style="margin-top:12px"><label for="wOther">${list.length ? "Not on the list? Type your first name" : "Your first name"}</label><input id="wOther" maxlength="24" autocomplete="given-name"></div>
     <div class="actions"><button class="btn primary" id="wSave">Save</button></div>`);
-  const save = n => { n = (n || "").trim().slice(0, 24); if (!n) return; try { localStorage.setItem("workshop-user", n); } catch (e) {} $("#whoBtn").textContent = "You: " + n; closeSheet(); welcome(); };
+  const save = n => { n = (n || "").trim().slice(0, 24); if (!n) return; try { localStorage.setItem("workshop-user", n); } catch (e) {} setWhoBtn(); closeSheet(); welcome(); };
   b.querySelectorAll("[data-w]").forEach(x => x.onclick = () => save(x.dataset.w));
   b.querySelector("#wSave").onclick = () => save(b.querySelector("#wOther").value);
+  b.querySelector("#wOther").onkeydown = e => { if (e.key === "Enter") save(e.target.value); };
 }
 $("#whoBtn").onclick = () => askWho(true);
 // a first visit on a device: what each tab is for and the one rule that matters, once; "New here?" in the sidebar shows it again
 function welcome(force) {
   try { if (!force && localStorage.getItem("workshop-welcomed")) return; localStorage.setItem("workshop-welcomed", "1"); } catch (e) { if (!force) return; }
-  const b = openSheet("Welcome to Workshop", `<p style="margin:0 0 12px">Workshop runs the Snapmaker U1 from any phone or laptop at home. Each tab does one job:</p>
+  const b = openSheet("Welcome to Workshop", `<p style="margin:0 0 12px">Workshop runs the 3D printer at home from any phone or laptop.</p>
+    <p style="margin:0 0 6px"><b>To get something made</b></p>
+    <ol class="steps"><li>Press <b>Ask for a print</b> on Now and say what you want, for example a hook, a name tag or a replacement clip.</li>
+      <li>Whoever is home checks the bed and starts it. Phones with alerts on hear when it is ready.</li>
+      <li>When it is done, let it cool for a few minutes, flex the plate, take it off and press <b>I took it off</b>.</li></ol>
+    <p class="note" style="margin:12px 0 8px">Each tab does one job:</p>
     ${pkv([["Now", "what is printing, the camera, and the four heads with their filament"], ["Queue", "prints waiting their turn, and Requests: ask for something with your name on it"],
       ["Files", "everything already sliced on the printer; Print or Queue from here"], ["Designs", "the family's designs with real print times and grams; Ready ones can go straight on"],
       ["Printer", "maintenance, fans, the light and the bed mesh"], ["History", "every print, how it went, who started it"]])}
