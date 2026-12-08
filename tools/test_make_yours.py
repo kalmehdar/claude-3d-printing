@@ -70,6 +70,10 @@ assert w.make_yours(dict(d, scad="../../etc/passwd"), os.path.join(HERE, "..", "
 w.loaded_heads = lambda: [{"colour": "#1d1d1f", "material": "PETG"}, {"colour": "#f2f2f2", "material": "PLA"}]
 code, res = w.make_yours(d, os.path.join(HERE, "..", "examples"), {"params": {"name": "Sara"}, "colours": ["#1d1d1f", "#f2f2f2"]})
 assert code == 409 and res["mixed"] == ["PETG", "PLA"] and not calls, (code, res)
+w.loaded_heads = lambda: [{"colour": "#f4c032", "material": "pla"}, {"colour": "#e2dedb", "material": "pla-snapspeed"}]
+calls.clear()
+code, res = w.make_yours(d, os.path.join(HERE, "..", "examples"), {"params": {"name": "Sara"}, "colours": ["#f4c032", "#e2dedb"]})
+assert code == 200 and len(calls) == 2, (code, res)   # two PLA profiles are one material
 w.shutil.which = lambda n: None
 assert w.make_yours(d, os.path.join(HERE, "..", "examples"), {"params": {"name": "Sara"}})[0] == 422
 print("ok")
