@@ -191,6 +191,14 @@ dialog::backdrop{background:var(--scrim);backdrop-filter:blur(2px)}
 input[type=range]{accent-color:var(--accent)}
 .legend{display:flex;gap:12px;flex-wrap:wrap;font-size:12.5px;color:var(--dim);margin-top:10px}
 .legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend .headchip{font:inherit;color:var(--text);background:none;border:1px solid var(--line);border-radius:999px;padding:4px 10px;cursor:pointer;display:inline-flex;align-items:center;gap:2px}
+.legend .headchip.on{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.legend .headchip i{width:12px;height:12px;border:1px solid var(--swatch-edge)}
+.swatches{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:10px}
+.swatches .sw{width:24px;height:24px;border-radius:50%;border:1px solid var(--swatch-edge);cursor:pointer;padding:0}
+.swatches .sw:focus-visible,.legend .headchip:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.swatches .sw.custom{position:relative;overflow:hidden;background:conic-gradient(red,yellow,lime,cyan,blue,magenta,red)}
+.swatches .sw.custom input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%;height:100%}
 .two{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:16px}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:12px}
 .field label{font-size:12.5px;color:var(--dim)}
