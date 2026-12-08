@@ -50,6 +50,7 @@ MCP's start tool asks for it and checks the camera.
 
 | POST | Body | What it does |
 | --- | --- | --- |
+| `/api/slice` (Make it yours) | `{bench, id, params: {...}, colours?: ["#rrggbb", ...]}` for a design with `scad`, `params` and `scad_parts` | renders the design with those values in OpenSCAD on the Workshop machine (text: letters of any script, digits, spaces and . ' & -; choices from the design's own list), then slices it like any design; refuses two colours whose heads hold different materials (`allow_mixed` to override) |
 | `/api/bed-z` | `{z_mm}` or `{by_mm}` (minus is up, towards the head), optional `tallest_mm` | moves the bed WITHOUT homing, from the homed or remembered Z; Z only, idle only; never closer than 20 mm over the last print until the bed is marked clear (10 mm then), never past Z 250; `tallest_mm` only raises that; with an unknown part on the plate it only goes down; one bed move at a time (409 while another runs); from a remembered Z only if it was written after the last job ended; motors off again when unhomed, even on an error |
 | `/moonraker/printer/gcode/script?script=CMD` | none | one G-code command, behind the guard (refused mid-print unless light or speed) |
 | `/moonraker/printer/print/start?filename=F` | none | start a file; refused if its heads are not loaded or a job runs |

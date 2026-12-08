@@ -124,6 +124,28 @@ async function miniRender(d) {   // a still picture per card from one shared off
     host.style.backgroundImage = `url(${miniRenderer.domElement.toDataURL("image/png")}), radial-gradient(circle at 50% 40%, var(--stage), var(--stage-2) 75%)`;
   } catch (e) { /* card keeps its swatches */ }
 }
+// Make it yours (8 Dec 2026): a design with settings (a name, the lettering) and a colour per part, chosen from what is
+// loaded on the heads. Workshop renders it with those values, then slices it like any design (make_yours in workshop.py).
+function yoursHtml(d) {
+  const tc = (S.status && S.status.print_task_config) || {}, rgba = tc.filament_color_rgba || [], types = tc.filament_type || [];
+  const heads = rgba.map((c, i) => ({hex: "#" + String(c).slice(0, 6), label: `T${i} ${types[i] || ""} ${headColourName(String(c).slice(0, 6))}`.replace(/\s+/g, " ")}));
+  const field = p => p.type === "choice"
+    ? `<div class="field"><label for="yp-${esc(p.key)}">${esc(p.label)}</label><select id="yp-${esc(p.key)}" data-yp="${esc(p.key)}">${p.choices.map(([v, t]) => `<option value="${esc(v)}" ${v === p.default ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></div>`
+    : `<div class="field"><label for="yp-${esc(p.key)}">${esc(p.label)}</label><input id="yp-${esc(p.key)}" data-yp="${esc(p.key)}" maxlength="${+p.max || 16}" dir="auto" autocomplete="off" placeholder="${esc(p.default || "")}"></div>`;
+  const rgb = h => [1, 3, 5].map(k => parseInt(String(h).slice(k, k + 2), 16) || 0);
+  const near = want => heads.reduce((best, h) => { const a = rgb(h.hex), b = rgb(want), dist = a.reduce((t, v, k) => t + (v - b[k]) ** 2, 0);
+    return !best || dist < best.dist ? {hex: h.hex, dist} : best; }, null)?.hex;   // the loaded colour closest to the design's own
+  const colour = (part, i) => { if (!heads.length) return ""; const pick = near(part.colour);
+    return `<div class="field"><label for="yc-${i}">${esc(part.name)} colour</label><select id="yc-${i}" data-yc="${i}">${heads.map(h => `<option value="${esc(h.hex)}" ${h.hex === pick ? "selected" : ""}>${esc(h.label)}</option>`).join("")}</select></div>`; };
+  return `<div class="yours"><h4 style="margin:18px 0 6px">Make it yours</h4>
+    <p class="note" style="margin:0 0 10px">The 3D view shows an example. Yours is made with what you type here when you press the button below.</p>
+    ${d.params.map(field).join("")}${d.parts.map(colour).join("")}</div>`;
+}
+function yoursBody(body, d) {
+  const params = {}; body.querySelectorAll("[data-yp]").forEach(x => { const v = x.value.trim(); if (v) params[x.dataset.yp] = v; });
+  const cs = [...body.querySelectorAll("[data-yc]")].map(x => x.value);
+  return {params, ...(cs.length === d.parts.length ? {colours: cs} : {})};
+}
 async function openDesign(key) {
   const d = DESIGNS.designs.find(x => x.bench + ":" + x.id === key), s = d.slice || {}, id = d.id;
   const presets = Object.entries(S.info.presets || {standard: "the printer's own profile"});
@@ -132,7 +154,8 @@ async function openDesign(key) {
     <div><p>${esc(d.for)}</p>
       ${d.material ? `<p class="note"><b>Material:</b> ${esc(d.material)}</p>` : ""}${d.status ? `<p class="note"><b>Status:</b> ${esc(d.status)}</p>` : ""}
       ${s.time ? `<div class="result">Last slice for the ${esc(DESIGNS.printer_label)}: <b>${esc(s.time)}</b>, <b>${s.total_g} g</b>, ${s.changes} colour changes</div>` : ""}
-      <h4 style="margin:18px 0 10px">Slice and send to the printer</h4>
+      ${d.params ? yoursHtml(d) : ""}
+      <h4 style="margin:18px 0 10px">${d.params ? "Make it and send it to the printer" : "Slice and send to the printer"}</h4>
       <div class="field"><label for="sPreset">Preset</label><select id="sPreset">${presets.map(([k, t]) => `<option value="${esc(k)}" ${k === (S.info.presets?.quality ? "quality" : "standard") ? "selected" : ""}>${esc(k)}: ${esc(t)}</option>`).join("")}</select></div>
       <div class="field"><label for="sInfill">Infill %, blank for the preset's</label><input id="sInfill" inputmode="numeric" placeholder="e.g. 20"></div>
       <label class="check"><input type="checkbox" id="sSupports"> Supports</label>
@@ -146,11 +169,12 @@ async function openDesign(key) {
     catch (e) { const m = body.querySelector("#dvMsg"); if (m) m.textContent = "Could not load the model files."; } }
   const runSlice = async (allow) => {
     const btn = body.querySelector("#sGo"), out = body.querySelector("#sOut"); btn.disabled = true;
-    out.innerHTML = `<div class="result">Slicing in OrcaSlicer. This takes a minute or two...</div>`;
+    out.innerHTML = `<div class="result">${d.params ? "Making it, then slicing in OrcaSlicer" : "Slicing in OrcaSlicer"}. This takes a minute or two...</div>`;
     const set = []; const inf = body.querySelector("#sInfill").value.trim(); if (/^\d{1,3}$/.test(inf)) set.push("infill=" + inf);
     if (body.querySelector("#sSupports").checked) set.push("supports=on");
     try {
-      const r = await post("/api/slice", {bench: d.bench, id, preset: body.querySelector("#sPreset").value, set, upload: true, queue: body.querySelector("#sQueue").checked, allow_substitute: !!allow});
+      const r = await post("/api/slice", {bench: d.bench, id, preset: body.querySelector("#sPreset").value, set, upload: true, queue: body.querySelector("#sQueue").checked, allow_substitute: !!allow,
+        ...(d.params ? yoursBody(body, d) : {})});
       const heads = (r.heads || []).map(h => `<li><i style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${esc(h.colour)}"></i> ${esc(h.part)} on <b>${esc(h.head)}</b> (${esc(h.loaded)})</li>`).join("");
       out.innerHTML = `<div class="result"><b>${esc(r.file)}</b> is on the printer${r.queued ? " and in the queue" : ""}${r.queue_note ? ` (${esc(r.queue_note)})` : ""}: ${esc(r.time)}, ${r.total_g} g, ${r.changes} colour changes.
         ${heads ? `<ul style="margin:8px 0 0;padding-left:18px">${heads}</ul>` : ""}
