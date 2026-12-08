@@ -20,12 +20,12 @@ json.dump([{"title": "Watch stand", "file": "watch-stand.gcode", "note": "red PE
            "junk",                                                    # not an object: dropped
            {"title": "Escape", "file": "../../etc/passwd.gcode"},     # only the file's own name is kept
            {"title": "Not G-code", "file": "model.stl"},              # not a G-code file: ask only
-           {"title": "Name keychain", "note": "tell us the name"}], open(f, "w"))
+           {"title": "Name keychain", "note": "tell us the name", "design": "name-keychain"}], open(f, "w"))
 got = workshop.shelf()
-assert got == [{"title": "Watch stand", "file": "watch-stand.gcode", "note": "red PETG"},
-               {"title": "Escape", "file": "passwd.gcode", "note": ""},
-               {"title": "Not G-code", "file": "", "note": ""},
-               {"title": "Name keychain", "file": "", "note": "tell us the name"}], got
+assert got == [{"title": "Watch stand", "file": "watch-stand.gcode", "note": "red PETG", "design": ""},
+               {"title": "Escape", "file": "passwd.gcode", "note": "", "design": ""},
+               {"title": "Not G-code", "file": "", "note": "", "design": ""},
+               {"title": "Name keychain", "file": "", "note": "tell us the name", "design": "name-keychain"}], got
 json.dump([{"title": "t%d" % i} for i in range(40)], open(f, "w"))
 assert len(workshop.shelf()) == 24
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "workshop.py"), encoding="utf-8").read()

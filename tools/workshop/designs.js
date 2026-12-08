@@ -28,17 +28,22 @@ async function loadFamShelf() {
   await ensureMeta(FAMSHELF.map(i => i.file).filter(Boolean));
   const card = (i, n) => {
     const ph = famGallery.find(g => g.file === i.file), m = (i.file && S.meta[i.file]) || {}, ready = m.estimated_time != null;
-    const facts = ready ? [hm(m.estimated_time), m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : ""].filter(Boolean).join(" · ") : "Made to order";
+    const facts = ready ? [hm(m.estimated_time), m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : ""].filter(Boolean).join(" · ")
+      : i.design ? "Made with your name, about 10 minutes" : "Made to order";
     return `<div class="famcard">${ph ? `<div class="fimg"><img loading="lazy" src="/gallery-photo/${enc(ph.photo)}" alt="${esc(i.title)}, as it came off the printer"></div>` : `<div class="fimg none">No photo yet</div>`}
       <div class="fbody"><b>${esc(i.title)}</b>${i.note ? `<span class="note">${esc(i.note)}</span>` : ""}<span class="facts">${esc(facts)}</span>
-      <div class="actions"><button class="btn primary sm" data-fask="${n}">Ask for it</button>${ready ? `<button class="btn sm" data-fprint="${n}">Print</button>` : ""}</div></div></div>`;
+      <div class="actions">${i.design ? `<button class="btn primary sm" data-fmake="${n}">Make yours</button><button class="btn sm" data-fask="${n}">Ask for it</button>`
+        : `<button class="btn primary sm" data-fask="${n}">Ask for it</button>`}${ready ? `<button class="btn sm" data-fprint="${n}">Print</button>` : ""}</div></div></div>`;
   };
   box.innerHTML = `<div class="chead"><h2>Family shelf</h2><span class="note">Tried and tested. Ask for one, or print it if you are at the printer.</span></div>
     <div class="famgrid">${FAMSHELF.map(card).join("")}</div>`;
   box.hidden = false;
 }
 $("#famShelf").addEventListener("click", async e => {
-  const a = e.target.closest("[data-fask]"), p = e.target.closest("[data-fprint]");
+  const a = e.target.closest("[data-fask]"), p = e.target.closest("[data-fprint]"), mk = e.target.closest("[data-fmake]");
+  if (mk) { const id = FAMSHELF[+mk.dataset.fmake].design; await loadDesigns();
+    const d = DESIGNS && DESIGNS.designs.find(x => x.id === id && x.params);
+    return d ? openDesign(d.bench + ":" + d.id) : toast("That design is not on this Workshop", true); }
   if (a) { const i = FAMSHELF[+a.dataset.fask];
     try { await post("/api/requests", {what: i.title, qty: 1, colour: "", note: "From the family shelf" + (i.file ? ` (${i.file})` : "")});
       toast(`Asked for ${i.title}. Whoever is home will start it.`); loadRequests(); } catch (err) { toast(err.message, true); } }
