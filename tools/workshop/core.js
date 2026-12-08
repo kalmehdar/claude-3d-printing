@@ -77,6 +77,7 @@ const COMMANDS = [
   ["Do", "Record a calibration value", "", () => focusOn("history", "#calVal")],
   ["Do", "Light on or off", "L", () => $("#lightBtn").click()],
   ["Do", "Camera full screen", "", () => { go("now"); $("#camFull").click(); }],
+  ["Do", "Bed height (move the bed without homing)", "", () => { go("now"); $("#bedZ").click(); }],
   ["Do", "Change who I am", "", () => askWho(true)],
   ["Look", "Light", "", () => setTheme("light")], ["Look", "Dark", "", () => setTheme("dark")],
   ["Look", "Follow this device", "", () => setTheme("")],

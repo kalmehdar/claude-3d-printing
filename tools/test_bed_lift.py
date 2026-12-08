@@ -10,6 +10,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import workshop as w  # noqa: E402
 
 w.record = lambda *a, **k: None
+import tempfile  # noqa: E402
+w.LAST_Z = os.path.join(tempfile.mkdtemp(), "last-z.json")   # never the real one in the home folder
+w.forget_z()   # a print has just ended: nobody has found the bed since
 
 
 def fake(height, homed=""):
@@ -48,7 +51,7 @@ def fake_view(homed=""):
         if path.startswith("/printer/objects/query"):
             return io.BytesIO(json.dumps({"result": {"status": {"print_stats": {"state": "standby"}, "toolhead": {"homed_axes": homed, "position": [0, 0, 45.0, 0]}}}}).encode())
         if path.startswith("/server/history"):
-            return io.BytesIO(json.dumps({"result": {"jobs": [{"metadata": {"object_height": 25.0}}]}}).encode())
+            return io.BytesIO(json.dumps({"result": {"jobs": [{"end_time": 0, "metadata": {"object_height": 25.0}}]}}).encode())
         sent.append(urllib.parse.unquote(path.split("script=", 1)[1]))
         return io.BytesIO(b"{}")
     w.moonraker = moonraker

@@ -135,6 +135,40 @@ $("#viewBed").onclick = () => { const st = S.status?.print_stats?.state; if (st 
 $("#lowerBed").onclick = () => { const st = S.status?.print_stats?.state; if (st === "printing" || st === "paused") return toast("A print is running: the bed stays where the print needs it.", true);
   confirmSheet("Lower the bed?", "The bed goes down to Z 200 without homing, from where Workshop last knew it was. The head does not move. If nobody knows where the bed is, home instead (the bed goes down first).", "Lower the bed", async () => {
     const v = await post("/api/lower-bed", {}); toast(v.moved ? `Bed at Z ${v.z} mm` : `Bed already at Z ${v.z} mm or lower`); camTick(); }); };
+// Bed height (Khalid, 8 Dec 2026): up and down freely, no homing. Workshop keeps the bed 20 mm over the last print
+// unless the bed was cleared, never past Z 250, Z only, idle only (move_bed in workshop.py).
+$("#bedZ").onclick = async () => {
+  const st = S.status?.print_stats?.state;
+  if (st === "printing" || st === "paused") return toast("A print is running: the bed stays where the print needs it.", true);
+  let h; try { h = await api("/api/bed-z"); } catch (e) { return toast(e.message, true); }
+  const steps = [[-10, "Up 10"], [-1, "Up 1"], [1, "Down 1"], [10, "Down 10"], [50, "Down 50"]];
+  const b = openSheet("Bed height", `<div class="bedz">
+      <div class="bedz-now"><span class="lbl">Bed at</span><b id="bzNow"></b><span class="note" id="bzSrc"></span></div>
+      <div class="actions bedz-steps">${steps.map(([d, w]) => `<button class="btn" data-by="${d}">${w}</button>`).join("")}</div>
+      <div class="bedz-go"><input id="bzTo" type="number" inputmode="decimal" step="0.5" aria-label="Go to Z, in mm" placeholder="Z in mm"><button class="btn primary" id="bzGo">Go</button></div>
+      <p class="note" id="bzRange"></p>
+      <p class="note">Up brings the bed towards the head. Nothing homes and the head does not move. Workshop keeps the bed 20 mm above the last print until someone taps "I took it off", and 10 mm after.</p></div>`);
+  const draw = v => {
+    $("#bzNow").textContent = v.z == null ? "unknown" : `Z ${(+v.z).toFixed(1)} mm`;
+    $("#bzSrc").textContent = v.source === "remembered" ? "from where Workshop last moved it" : v.source === "homed" ? "measured"
+      : "Nobody knows since the last print: home once (the bed goes down first, away from the head)";
+    $("#bzRange").textContent = `It can go from Z ${v.min} (closest to the head) to Z ${v.max}.`
+      + (v.part_unknown ? " Something may be on the plate and its height is unknown, so it only goes down until someone taps \"I took it off\"." : "");
+    b.querySelectorAll("button").forEach(x => x.disabled = v.z == null);
+  };
+  draw(h);
+  let busy = false;
+  const go = async body => {
+    if (busy) return; busy = true; b.querySelectorAll("button").forEach(x => x.disabled = true);
+    try { const v = await post("/api/bed-z", body); draw({...h, ...v}); h = {...h, ...v}; camTick();
+      if (!v.moved) toast("Already at the limit: nothing moved"); }
+    catch (e) { toast(e.message, true); draw(h); }
+    busy = false;
+  };
+  b.querySelectorAll("[data-by]").forEach(x => x.onclick = () => go({by_mm: +x.dataset.by}));
+  b.querySelector("#bzTo").onkeydown = e => { if (e.key === "Enter") b.querySelector("#bzGo").click(); };
+  b.querySelector("#bzGo").onclick = () => { const z = parseFloat(b.querySelector("#bzTo").value); if (!isFinite(z)) return toast("Type a height in mm", true); go({z_mm: z}); };
+};
 $("#camMode").onclick = () => camSet(camPref() === "video" ? "stills" : "video");
 // The printer's camera serves only a few live viewers ("max clients reached"), and every open tab held one even when
 // nobody was looking (22 Nov: a phone could not get live video). Hidden page: close the stream; back: reconnect.

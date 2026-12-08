@@ -43,12 +43,14 @@ MCP's start tool asks for it and checks the camera.
 | `/api/requests` | print requests between the two of you |
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |
+| `/api/bed-z` | where the bed is (`z`, `source`: homed, remembered or null) and how far it may go (`min` closest to the head, `max`) |
 | `/api/shelf` | the family shelf from `--shelf`: `{"items": [{title, file, note}]}`, tried and tested prints anyone can ask for (`file` empty when it can only be asked for) |
 
 ## Doing
 
 | POST | Body | What it does |
 | --- | --- | --- |
+| `/api/bed-z` | `{z_mm}` or `{by_mm}` (minus is up, towards the head), optional `tallest_mm` | moves the bed WITHOUT homing, from the homed or remembered Z; Z only, idle only; never closer than 20 mm over the last print until the bed is marked clear (10 mm then), never past Z 250; `tallest_mm` only raises that; with an unknown part on the plate it only goes down; one bed move at a time (409 while another runs); from a remembered Z only if it was written after the last job ended; motors off again when unhomed, even on an error |
 | `/moonraker/printer/gcode/script?script=CMD` | none | one G-code command, behind the guard (refused mid-print unless light or speed) |
 | `/moonraker/printer/print/start?filename=F` | none | start a file; refused if its heads are not loaded or a job runs |
 | `/moonraker/printer/print/pause`, `.../resume`, `.../cancel` | none | pause, resume, cancel the whole print |
