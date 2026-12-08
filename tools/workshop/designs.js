@@ -93,7 +93,7 @@ async function miniRender(d) {   // a still picture per card from one shared off
     const box = new THREE.Box3().setFromObject(g), c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3()), r = Math.max(s.x, s.y, s.z, 10);
     const cam = new THREE.PerspectiveCamera(30, 4 / 3, r / 100, r * 50); cam.up.set(0, 0, 1); cam.position.set(c.x + r * 1.1, c.y - r * 1.8, c.z + r * 1.3); cam.lookAt(c);
     miniRenderer.render(scene, cam);
-    host.style.backgroundImage = `url(${miniRenderer.domElement.toDataURL("image/png")}), radial-gradient(circle at 50% 40%, #4a4c54, #1b1c20 75%)`;
+    host.style.backgroundImage = `url(${miniRenderer.domElement.toDataURL("image/png")}), radial-gradient(circle at 50% 40%, var(--stage), var(--stage-2) 75%)`;
   } catch (e) { /* card keeps its swatches */ }
 }
 async function openDesign(key) {
