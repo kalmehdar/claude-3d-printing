@@ -210,7 +210,8 @@ def make_yours(d, base, req):
     if heads and len(set(c.lower() for c in cols)) > 1 and not req.get("allow_mixed"):
         import make_3mf
         mapping, missing = make_3mf.match_heads(cols, [h["colour"] for h in heads])
-        mats = {heads[mapping[c.lower()]]["material"] for c in cols if c.lower() in mapping}
+        # the material family: "pla" and "pla-snapspeed" are both PLA (8 Dec: the first real run refused them)
+        mats = {re.split(r"[-_ ]", str(heads[mapping[c.lower()]]["material"]).strip().upper())[0] for c in cols if c.lower() in mapping}
         if len(mats) > 1:   # PLA letters on a PETG tag (or the reverse) hardly stick to each other
             return 409, {"error": "Those colours are on heads with different materials (" + " and ".join(sorted(mats)) +
                          "). Pick two colours of the same material.", "mixed": sorted(mats)}
