@@ -43,6 +43,7 @@ MCP's start tool asks for it and checks the camera.
 | `/api/requests` | print requests between the two of you |
 | `/api/calibration` | recorded calibration results |
 | `/api/bed` | whether a finished part is still waiting on the bed |
+| `/api/shelf` | the family shelf from `--shelf`: `{"items": [{title, file, note}]}`, tried and tested prints anyone can ask for (`file` empty when it can only be asked for) |
 
 ## Doing
 

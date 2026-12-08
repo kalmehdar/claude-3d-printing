@@ -378,4 +378,6 @@ $("#dryGo").onclick = async () => {
 };
 
 $("#idleAsk").onclick = () => focusOn("queue", "#rqWhat");
-$("#idleReady").onclick = () => { $("#dState").value = "ready"; $("#dState").dispatchEvent(new Event("change")); go("designs"); };
+$("#idleReady").onclick = async () => { go("designs"); await loadFamShelf();   // the family shelf first; without one, Ready designs
+  if (FAMSHELF && FAMSHELF.length) $("#famShelf").scrollIntoView({block: "start"});
+  else { $("#dState").value = "ready"; $("#dState").dispatchEvent(new Event("change")); } };
