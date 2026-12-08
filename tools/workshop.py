@@ -840,6 +840,134 @@ def start_unload(head, action="unload"):
     return True
 
 
+PARKED = re.compile(r"T([0-3]) not loaded into the head \(preload_finish\)")
+LOADING = re.compile(r"T[0-3] not loaded into the head \(load_\w+\)")
+START_AFTER_LOAD = 240   # s Workshop keeps trying the start after the load ("auto feeding batch is in progress" for a while, 8 Dec)
+START_RETRY = 5          # s between those tries
+_start_job = {}          # the one load-then-start job: state loading / waiting / started / failed, file, heads, message
+FEED_STEP = {"load_homing": "homing", "load_feeding": "feeding", "load_extruding": "extruding", "load_flushing": "flushing",
+             "preload_finish": "heating", "load_finish": "loaded"}
+
+
+def parked_heads(problems, printer):
+    """The heads to load before a start, when every problem heads_not_loaded found is a head whose spool is parked at its
+    feeder (preload_finish) and none is soft filament (the U1 only loads that from its screen). [] when anything else is
+    wrong (an empty head, a cold bed), so that refusal stands as it is."""
+    found = [PARKED.fullmatch(x) for x in problems]
+    if not problems or not all(found):
+        return []
+    heads = sorted({int(m.group(1)) for m in found})
+    soft = printer.query("print_task_config")["print_task_config"].get("filament_soft") or []
+    return [] if any(i < len(soft) and soft[i] for i in heads) else heads
+
+
+def head_words(heads):
+    """[3] -> "head 4", [1, 3] -> "heads 2 and 4": Khalid counts heads 1 to 4, the firmware T0 to T3."""
+    n = [str(i + 1) for i in heads]
+    return "head " + n[0] if len(n) == 1 else "heads " + ", ".join(n[:-1]) + " and " + n[-1]
+
+
+def moonraker_error(e):
+    """Moonraker's own words from an HTTPError ({"error": {"message": ...}}), else the status line."""
+    try:
+        err = json.loads(e.read() or b"{}").get("error")
+        return (err.get("message") if isinstance(err, dict) else err) or str(e)
+    except (ValueError, AttributeError, OSError):
+        return str(e)
+
+
+def start_job_running():
+    return _start_job.get("state") in ("loading", "waiting")
+
+
+def start_after_load(path, fname, heads, who):
+    """Load the parked heads a file uses (printer.load, one feed batch), then start it: the start goes through guard()
+    again, every check, and is tried until the printer stops answering "auto feeding batch is in progress" (it does for
+    a while after the batch ends), at most START_AFTER_LOAD s. A load that fails or leaves a head unloaded starts
+    nothing. Runs in the feeder slot /api/load uses, so nobody loads or unloads meanwhile. False if the slot is taken."""
+    import printer
+    printer.BASE, printer.CAMERA = CFG["moonraker"], CFG["camera"]
+    words = head_words(heads)
+
+    def fail(msg):
+        _start_job.update(state="failed", message=msg, ended=time.time())
+        record("did not start", f"{fname}: {msg}", who=who)
+
+    def start_once():
+        """(None, False) once started, else (why not, worth another try: the printer is still finishing its feed batch)."""
+        h = Handler.__new__(Handler)
+        h.command, h._body, h.headers = "POST", b"", {"X-Workshop-User": who}
+        why = h.guard(path)
+        if why:   # a head between load states is worth another look; anything else (bed, queue, an empty head) is not
+            return why, all(LOADING.fullmatch(x) for x in why.split("; "))
+        if path.startswith("/server/job_queue/start"):
+            code, res = h.start_queued()
+            if code == 200:
+                if res.get("warning"):
+                    _start_job["warning"] = res["warning"]
+                return None, False
+            return res["error"], "auto feeding batch" in res["error"].lower()
+        try:
+            moonraker("POST", path, timeout=30).read()
+        except urllib.error.HTTPError as e:
+            msg = moonraker_error(e)
+            return msg, "auto feeding batch" in msg.lower()
+        except OSError as e:
+            return f"printer unreachable: {e}", False
+        record("started", fname, who=who)
+        return None, False
+
+    def go():
+        try:
+            printer.load(",".join(f"T{i}" for i in heads))
+            left = [i for i in heads if printer.channel_state(i) != "load_finish"]
+            if left:
+                return fail(f"{head_words(left)} did not load (the feeder says {printer.channel_state(left[0])}): "
+                            "nothing was started. Check the printer")
+            _start_job.update(state="waiting", message=f"Loaded {words}; starting {fname} once the printer finishes its feed routine")
+            end = time.time() + START_AFTER_LOAD
+            while True:
+                why, again = start_once()
+                if why is None:
+                    return _start_job.update(state="started", message=f"Loaded {words} and started {fname}", ended=time.time())
+                if not again:
+                    return fail(f"loaded {words} but did not start: {why}")
+                if time.time() >= end:
+                    return fail(f"loaded {words} but the printer still refused the start after {START_AFTER_LOAD} s ({why}): "
+                                "nothing was started. Start it again")
+                time.sleep(START_RETRY)
+        except SystemExit as e:   # printer.load says why in a SystemExit (a job started, a feed step timed out)
+            fail(f"loading {words} failed: {e}. Nothing was started")
+        except Exception as e:   # never leave the job saying "loading" forever
+            fail(f"loading {words} went wrong: {e}. Nothing was started")
+
+    with _unload_lock:   # the same slot as Load and Unload: one feeder job at a time
+        if (_unloading and _unloading[0].is_alive()) or start_job_running():
+            return False
+        _start_job.clear()
+        _start_job.update(state="loading", file=fname, heads=[f"T{i}" for i in heads], who=who, began=time.time(),
+                          message=f"Loading {words}, then starting {fname}")
+        t = _threading.Thread(target=go, daemon=True)
+        _unloading[:] = [t]
+        t.start()
+    return True
+
+
+def start_status():
+    """The load-then-start job for the page and Claude, with each loading head's feed step while it loads."""
+    job = dict(_start_job) or {"state": "none"}
+    if job.get("state") == "loading":
+        import printer
+        printer.BASE, printer.CAMERA = CFG["moonraker"], CFG["camera"]
+        try:
+            steps = {h: printer.channel_state(int(h[1])) for h in job["heads"]}
+            job["steps"] = steps
+            job["message"] += " (" + ", ".join(f"head {int(h[1]) + 1}: {FEED_STEP.get(st, st)}" for h, st in steps.items()) + ")"
+        except Exception:   # the message without the steps is still right
+            pass
+    return job
+
+
 _last_wake = [0.0]
 
 
@@ -3340,7 +3468,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         (the light is allowed), and nothing added to a queue that is running (it would start onto the last print).
         Moonraker also reads arguments from a request body and starts a file uploaded with print=true, so a body on a
         start or a G-code command is refused, an upload that would start itself is refused, and no start goes ahead while
-        the last print is still on the bed (independent review, 21 Nov 2026)."""
+        the last print is still on the bed (independent review, 21 Nov 2026).
+        A start whose only problem is heads parked at their feeders (preload_finish) is still refused here, with those heads
+        noted in self._load_first, so route() can load them and then start through this same guard (8 Dec 2026)."""
+        parked = []
         if self.command == "POST" and p.startswith(("/printer/gcode/script", "/printer/print/start", "/server/job_queue/start")) \
                 and self.body():
             return "send the command in the address, not in a body"
@@ -3388,10 +3519,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return f"the queue changed since you checked the bed: {fname or 'nothing'} is first now, not {expect}. Look again"
                     self._checked = fname   # the start below refuses any other first job (#106 review: two separate reads)
                 missing = printer.heads_not_loaded(fname) if fname else []
+                parked = parked_heads(missing, printer)
             except Exception:   # unknown counts as unsafe, as printer_busy does: refuse rather than guess
                 return "could not check the file's heads and bed; try again"
-            if missing:
+            if missing and not parked:
                 return "; ".join(missing)
+            if parked:   # held back: the start may load these itself, but only if every check below passes too
+                held = "; ".join(missing)
         if self.command == "POST" and p.startswith(("/server/job_queue/job", "/printer/print/start")):
             try:
                 with moonraker("GET", "/server/job_queue/status", timeout=5) as r:
@@ -3399,13 +3533,63 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return "the queue is running; hold it first, then add"
             except (OSError, ValueError, KeyError):
                 return "could not read the queue"
+        if parked:   # the only thing in the way: heads with a spool parked at the feeder. route() loads them, then starts
+            self._load_first = parked
+            return held
         return None
+
+    def start_queued(self):
+        """(code, reply) for starting the queue's first job: start ONE job and never let the queue run, so every later job
+        needs its own bed check. Starting the queue and pausing it straight after started nothing (22 Nov 2026: Moonraker
+        loads the job after the pause lands): take the first job off the queue and start that file directly; the queue
+        stays held throughout. Only after guard(), which notes the job it checked in self._checked."""
+        try:
+            with moonraker("GET", "/server/job_queue/status", timeout=10) as r:
+                jobs = json.load(r)["result"]["queued_jobs"]
+            if not jobs:
+                return 409, {"error": "the queue is empty"}
+            job = jobs[0]
+            if job["filename"] != self.__dict__.pop("_checked", None):   # not the job the guard and the person checked
+                return 409, {"error": "the queue changed while starting: nothing was started. Look again"}
+            moonraker("POST", "/printer/print/start?filename=" + urllib.parse.quote(job["filename"]), timeout=30).read()
+        except urllib.error.HTTPError as e:   # Moonraker's words, so "auto feeding batch is in progress" can be told apart
+            return 502, {"error": f"could not start the next job: {moonraker_error(e)}"}
+        except (OSError, ValueError, KeyError) as e:   # a failed start keeps the job in the queue
+            return 502, {"error": f"could not start the next job: {e}"}
+        record("started the next queued job", job["filename"], who=actor(self))
+        try:   # after the start, so a printing job is never reported as failed (#54 review)
+            moonraker("DELETE", "/server/job_queue/job?job_ids=" + urllib.parse.quote(job["job_id"]), timeout=10).read()
+        except (OSError, ValueError) as e:
+            return 200, {"result": "ok", "started": job["filename"],
+                         "warning": f"started, but it is still in the queue ({e}): remove it before the next start"}
+        return 200, {"result": "ok", "started": job["filename"]}
+
+    def load_then_start(self, path):
+        """guard() refused a start only because heads the file uses are parked at their feeders: load them in the
+        background and start after (start_after_load), answering 202 at once; GET /api/start-status follows it."""
+        heads = self.__dict__.pop("_load_first")
+        if path.startswith("/printer/print/start"):
+            fname = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)["filename"][0]
+        else:   # the queue: the job guard() checked, pinned again (?expect=) when the start comes round
+            fname = self.__dict__.pop("_checked")
+            path = "/server/job_queue/start?expect=" + urllib.parse.quote(fname)
+        if self.printer_busy():
+            return self.send(409, {"error": "a job is running; start after it ends"})
+        who = actor(self)
+        tn = ", ".join(f"T{i}" for i in heads)
+        if not start_after_load(path, fname, heads, who):
+            return self.send(409, {"error": f"{tn} not loaded into the head, and a load or unload is already running: "
+                                            "wait for it to finish, then start again"})
+        record("loading, then starting", f"{fname}: {head_words(heads)} ({tn})", who=who)
+        return self.send(202, {"loading": [f"T{i}" for i in heads], "file": fname, "status": "/api/start-status",
+                               "message": f"Loading {head_words(heads)}, then starting {fname}"})
 
     def route(self):
         # one handler serves every request on a kept-alive connection (Caddy reuses them): forget the last request's
         # body, or the next request reads it as its own (22 Nov 2026: replies shifted one request behind)
         self.__dict__.pop("_body", None)
         self.__dict__.pop("_checked", None)
+        self.__dict__.pop("_load_first", None)
         if self.command != "GET":
             _poll_cache.clear()   # any action (the proxy or /api/...): the next status look goes to the printer
             _list_cache[:] = [0.0, None]   # an upload or delete changes the file list
@@ -3429,31 +3613,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
             path = p[len("/moonraker"):]
             if not proxy_allowed(self.command, path):
                 return self.send(403, {"error": "not available through Workshop: use the printer itself for that"})
+            starting = self.command == "POST" and path.startswith(("/printer/print/start", "/server/job_queue/start"))
+            if starting and start_job_running():
+                return self.send(409, {"error": f'Workshop is loading {", ".join(_start_job["heads"])} to start {_start_job["file"]}; '
+                                                "wait for that to finish (it shows on the page)"})
             why = self.guard(path)
+            if why and starting and self.__dict__.get("_load_first"):
+                return self.load_then_start(path)
             if why:
                 return self.send(409, {"error": why})
             if self.command == "POST" and path.startswith("/server/job_queue/start"):
-                # start ONE job and never let the queue run, so every later job needs its own bed check. Starting the queue
-                # and pausing it straight after started nothing (22 Nov 2026: Moonraker loads the job after the pause
-                # lands): take the first job off the queue and start that file directly; the queue stays held throughout.
-                try:
-                    with moonraker("GET", "/server/job_queue/status", timeout=10) as r:
-                        jobs = json.load(r)["result"]["queued_jobs"]
-                    if not jobs:
-                        return self.send(409, {"error": "the queue is empty"})
-                    job = jobs[0]
-                    if job["filename"] != self.__dict__.pop("_checked", None):   # not the job the guard and the person checked
-                        return self.send(409, {"error": "the queue changed while starting: nothing was started. Look again"})
-                    moonraker("POST", "/printer/print/start?filename=" + urllib.parse.quote(job["filename"]), timeout=30).read()
-                except (OSError, ValueError, KeyError) as e:   # a failed start keeps the job in the queue
-                    return self.send(502, {"error": f"could not start the next job: {e}"})
-                record("started the next queued job", job["filename"], who=actor(self))
-                try:   # after the start, so a printing job is never reported as failed (#54 review)
-                    moonraker("DELETE", "/server/job_queue/job?job_ids=" + urllib.parse.quote(job["job_id"]), timeout=10).read()
-                except (OSError, ValueError) as e:
-                    return self.send(200, {"result": "ok", "started": job["filename"],
-                                           "warning": f"started, but it is still in the queue ({e}): remove it before the next start"})
-                return self.send(200, {"result": "ok", "started": job["filename"]})
+                return self.send(*self.start_queued())
             what = self.describe(path)
             if what:
                 record(what[0], what[1], who=actor(self))
@@ -3480,6 +3650,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return self.send(502, {"error": f"camera: {e}"})
         if p == "/api/designs":
             return self.send(200, designs())
+        if p == "/api/start-status":   # a start that is loading heads first (it answered 202): the page and Claude follow it
+            return self.send(200, start_status())
         if p == "/api/boot":   # cheap: the page asks every 30 s and reloads when Workshop restarted
             return self.send(200, {"boot": BOOT})
         if p == "/api/info":

@@ -1109,10 +1109,26 @@ function bedCheck(filename, viaQueue) {
     btn.disabled = true;
     try {
       // a queue start names the job this sheet checked: the server refuses if the queue's first job changed since
-      if (viaQueue) await post(M("/server/job_queue/start?expect=" + enc(file || ""))); else await post(M("/printer/print/start?filename=" + enc(filename)));
+      let r; if (viaQueue) r = await post(M("/server/job_queue/start?expect=" + enc(file || ""))); else r = await post(M("/printer/print/start?filename=" + enc(filename)));
+      if (r && r.loading) return followStart(r, b);   // a head the file uses was parked at its feeder: Workshop loads it, then starts
       toast(viaQueue ? "Queue started" : "Print started"); closeSheet(); go("now"); poll();
     } catch (e) { toast(e.message, true); btn.disabled = false; }
   };
+}
+// A start that loads heads first answers 202 at once (8 Dec 2026): follow /api/start-status until it started or says why not.
+// The words go in the sheet while it is open, and a toast at the end either way.
+async function followStart(r, body) {
+  const note = body.querySelector("#bedNote"), mine = () => note && note.isConnected && sheet.open;   // the sheet body is reused by the next sheet
+  const say = m => { if (mine()) note.textContent = m; };
+  say(r.message + ". A minute or two; you can close this."); toast(r.message);
+  for (let i = 0; i < 360; i++) {
+    await new Promise(ok => setTimeout(ok, 3000));
+    let s; try { s = await api("/api/start-status"); } catch (e) { continue; }
+    if (s.state === "started") { toast(s.message + (s.warning ? ". " + s.warning : "")); if (mine()) { closeSheet(); go("now"); } poll(); return; }
+    if (s.state === "failed") { say("Not started: " + s.message); toast("Not started: " + s.message, true); poll(); return; }
+    say(s.message);
+  }
+  toast("Still loading after 18 minutes: look at the printer", true);
 }
 
 // a drying run (Khalid, 30 Nov): Workshop puts dry-<material>-<temp>c-<hours>h on the printer, then queues it like any file

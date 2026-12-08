@@ -333,8 +333,32 @@ def t_start(a):
     if short and not a.get("filament_ok"):   # a spool that runs out mid-print spoils the part
         raise RuntimeError("Not started: " + "; ".join(short) + ". Tell the person; start anyway only if they say so (filament_ok=true).")
     http("POST", "/api/bed")   # the person said the bed is empty: Workshop logs it, and its bed check lets the start through
-    mr("POST", "/printer/print/start?filename=" + q(a["filename"]))
-    return f'Started {a["filename"]}. Watch the first layers with printer_snapshot.'
+    r = mr("POST", "/printer/print/start?filename=" + q(a["filename"]))
+    return follow_start(r, f'Started {a["filename"]}.') + " Watch the first layers with printer_snapshot."
+
+
+START_WAIT = 600   # s a start that loads heads first is followed before the tool answers (75 s seen for one head, 8 Dec 2026)
+START_EVERY = 5
+
+
+def follow_start(r, done):
+    """A start Workshop answered 202 because a head the file uses was parked at its feeder: Workshop loads it, then starts,
+    in the background. Wait for that here (GET /api/start-status), so the answer says started or why not."""
+    if not (isinstance(r, dict) and r.get("loading")):
+        return done
+    end = time.time() + START_WAIT
+    while time.time() < end:
+        time.sleep(START_EVERY)
+        try:
+            s = http("GET", "/api/start-status")
+        except RuntimeError:   # Workshop busy for a moment: look again
+            continue
+        if s.get("state") == "started":
+            return s["message"] + "." + (f' {s["warning"]}.' if s.get("warning") else "")
+        if s.get("state") == "failed":
+            raise RuntimeError("Not started: " + s["message"])
+    return (f'{r["message"]}: still going after {START_WAIT // 60} minutes. Workshop starts it once the head is loaded, or logs '
+            "why not; check printer_status and the activity log.")
 
 
 def t_simple(action):
@@ -407,8 +431,8 @@ def t_queue(a):
         if not a.get("bed_clear"):
             raise RuntimeError("Not started: the person must say the bed is empty (bed_clear=true).")
         http("POST", "/api/bed")   # as printer_start does: the person said it is empty, so Workshop's bed check lets it through
-        mr("POST", "/server/job_queue/start")
-        return "Started the next job; the queue is held again behind it."
+        r = mr("POST", "/server/job_queue/start")
+        return follow_start(r, "Started the next job.") + " The queue is held again behind it."
     raise RuntimeError("action is list, add, remove, first, hold or start")
 
 
@@ -761,7 +785,7 @@ TOOLS = [
       "preset": {"type": "string", "enum": ["draft", "standard", "strong", "fine", "low-waste"]},
       "infill": {"type": "integer", "description": "percent"}, "supports": {"type": "boolean"},
       "queue": {"type": "boolean", "description": "also add it to the job queue"}, "allow_substitute": {"type": "boolean"}}, t_slice, ["design"]),
-    ("printer_start", "Start printing a file now. Only when the person has said the bed is empty (bed_clear) and printer_snapshot shows an empty plate. The printer also refuses if a head the file uses is not loaded or the file would leave the bed cold.",
+    ("printer_start", "Start printing a file now. Only when the person has said the bed is empty (bed_clear) and printer_snapshot shows an empty plate. If a head the file uses has its spool parked at the feeder, Workshop loads it first and then starts (a minute or two; this call waits and says started or why not). It still refuses if a head has no filament or the file would leave the bed cold.",
      {"filename": {"type": "string"}, "bed_clear": {"type": "boolean", "description": "true only if the person said the bed is empty"},
       "filament_ok": {"type": "boolean", "description": "true only if the person said to start although a spool looks short"}}, t_start, ["filename", "bed_clear"]),
     ("printer_pause", "Pause the current print.", {}, t_simple("pause")),
@@ -780,7 +804,7 @@ TOOLS = [
       "job_id": {"type": "string"}, "bed_clear": {"type": "boolean"}}, t_queue, ["action"]),
     ("printer_unload", "Unload a head's filament back to its spool (Snapmaker U1), or all heads. Not during a print.",
      {"head": {"type": "string", "description": "T0 to T3, or all"}}, t_unload, ["head"]),
-    ("printer_load", "Load a head whose filament is parked at its feeder into the head (the printer's own feed routine; it heats and feeds). Not while printing. Use it when a start is refused because a head is not loaded.",
+    ("printer_load", "Load a head whose filament is parked at its feeder into the head (the printer's own feed routine; it heats and feeds). Not while printing. printer_start already loads parked heads itself; use this to load one without starting.",
      {"head": {"type": "string", "enum": ["T0", "T1", "T2", "T3", "all"]}}, t_load, ["head"]),
     ("printer_set_filament", "Tell the printer what spool was loaded on a head, as its screen asks after loading (type from printer_filament_types; an unknown brand uses the type's generic settings). Not during a print.",
      {"head": HEAD, "type": {"type": "string", "description": "e.g. PLA, PETG"}, "vendor": {"type": "string", "description": "brand, e.g. SUNLU"},
