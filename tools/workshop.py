@@ -732,8 +732,29 @@ def morning_summary(now=None):
 WEEKLY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "weekly.txt")   # the date the last recap went out
 
 
-def week_lines(rows, now):
-    """The Sunday recap from history() rows started in the 7 days before now: prints by result, hours, grams, who, why."""
+def family_lines(reqs, week, now, prices=None):
+    """The family part of the Sunday recap (Khalid, 8 Dec 2026): what was made for whom, what is still waiting, and
+    roughly what the week's filament cost. reqs are requests_() rows; week the week's print rows."""
+    out = []
+    since = now - 7 * 86400
+    made = [q for q in reqs if q.get("state") == "done" and (q.get("t_state") or 0) >= since]
+    if made:
+        out.append("Made for the family: " + "; ".join(f"{q['what']} for {q['who']}" for q in made[:8]) + ".")
+    asked = [q for q in reqs if (q.get("t") or 0) >= since]
+    waiting = [q for q in reqs if q.get("state") in ("open", "taken")]
+    if asked or waiting:
+        out.append(f"{len(asked)} asked for this week" + (f", {len(waiting)} still waiting" if waiting else "") + ".")
+    grams = sum(x.get("total_g") or 0 for x in week)
+    prices = filament_prices(CFG.get("register")) if prices is None else prices
+    per_kg = [v for v in (prices or {}).values() if isinstance(v, (int, float)) and v > 0]
+    if grams and per_kg:
+        out.append(f"Filament this week cost about £{grams / 1000 * sum(per_kg) / len(per_kg):.2f}.")
+    return out
+
+
+def week_lines(rows, now, reqs=None):
+    """The Sunday recap from history() rows started in the 7 days before now: prints by result, hours, grams, who, why;
+    with reqs (requests_() rows), the family's lines too."""
     import insights
     done = [r for r in rows if (r.get("start") or 0) >= now - 7 * 86400 and r.get("result") != "printing"]
     week = [r for r in done if not r.get("drying")]
@@ -742,8 +763,9 @@ def week_lines(rows, now):
         if r.get("drying") and (r.get("duration_s") or 0) >= insights.MIN_DRY_S:
             dried[dry_material(r.get("file"))] += r["duration_s"] / 3600
     dry_line = ["Dried " + ", ".join(f"{m} {round(h, 1):g} h" for m, h in dried.most_common()) + "."] if dried else []
+    fam = family_lines(reqs, week, now) if reqs is not None else []
     if not week:
-        return dry_line
+        return dry_line + fam
     by = collections.Counter(r["result"] for r in week)
     out = [f'{len(week)} print{"s" if len(week) != 1 else ""}: ' + ", ".join(f"{n} {w}" for w, n in
            (("finished", by["done"]), ("cancelled", by["cancelled"]), ("failed", by["error"])) if n) + "."]
@@ -754,7 +776,7 @@ def week_lines(rows, now):
     why = collections.Counter(r["why"] for r in week if r.get("why"))
     if why:
         out.append("What went wrong: " + ", ".join(f"{w} ({n})" if n > 1 else w for w, n in why.most_common()) + ".")
-    return out + dry_line
+    return out + dry_line + fam
 
 
 def weekly_recap(now=None):
@@ -772,7 +794,7 @@ def weekly_recap(now=None):
         pass
     os.makedirs(os.path.dirname(WEEKLY), exist_ok=True)   # down before the push: a failing push must not repeat every pass
     write_atomic(WEEKLY, today)
-    lines = week_lines(history(200), now)
+    lines = week_lines(history(200), now, requests_())
     if not lines:
         return None
     record("weekly recap: " + " ".join(lines), who="Workshop")
@@ -1684,6 +1706,10 @@ def finish_look(file, wait=20):
             print_doctor(file, f"the finished part looked {v['quality']}" + (f" ({flaws})" if flaws else "") + f": {v['reason']}")
         printer.push(f"Claude's look: {v['quality']}" + (f", {flaws}" if flaws else ""), f"{os.path.basename(file or '')}. {v['reason']} {v['advice']}".strip(),
                      {"good": "good", "flaws": "warn", "failed": "bad"}.get(v["quality"], "info"), click=CFG.get("url"))
+        try:
+            ready_to_collect(file, v)
+        except (OSError, ValueError, KeyError) as e:
+            row["ready_error"] = str(e)[:120]
     except (OSError, ValueError, KeyError, StopIteration) as e:
         row["error"] = "finished-print look: " + str(e)[:180]
     with open(PHOTO_LOG, "a", encoding="utf-8") as f:
@@ -2099,15 +2125,51 @@ def request_push(title, text, level="info"):
     threading.Thread(target=printer.push, args=(title, text, level), kwargs={"click": CFG.get("url")}, daemon=True).start()
 
 
-def requests_(change=None, who="?"):
+def requests_(change=None, who="?", quiet=False):
     """Print requests between two people: [{id, who, what, design, qty, colour, note, state, by, t}], newest first.
     change: {"what"...} adds one; {"id", "state": "taken" | "done" | "dropped"} moves one along. One at a time (a lock),
     so two people adding at once neither lose one nor get the same id."""
     with _requests_lock:
-        return _requests(change, who)
+        return _requests(change, who, quiet)
 
 
-def _requests(change, who):
+def request_for_print(file, rows=None):
+    """The print request a finished print answers, or None: one someone has said they'll do ("taken") whose words or
+    note name this file, else the only taken one. Two or more taken and none naming the file: None (no guess)."""
+    rows = requests_() if rows is None else rows
+    taken = [r for r in rows if r.get("state") == "taken"]
+    stem = re.sub(r"\.gcode$", "", os.path.basename(file or ""), flags=re.I).lower()
+    named = [r for r in taken if stem and stem in " ".join(str(r.get(k) or "") for k in ("what", "note", "design")).lower()]
+    if len(named) == 1:
+        return named[0]
+    return taken[0] if len(taken) == 1 and not named else None
+
+
+def ready_to_collect(file, look):
+    """A finished print that answers a request: the person who asked gets the ready alert with the part's photo and
+    Claude's look, and the request is marked done (Khalid, 8 Dec 2026). Only when the look says good or flaws."""
+    if (look or {}).get("quality") not in ("good", "flaws"):
+        return None
+    r = request_for_print(file)
+    if not r:
+        return None
+    import printer
+    shot = next((g["photo"] for g in gallery() if g.get("file") == file), None)
+    url = CFG.get("url") or ""
+    flaws = ", ".join(f.replace("_", " ") for f in look.get("flaws") or [])
+    printer.push(f"Ready to collect: {r['what']}",
+                 f"For {r['who']}. Claude's look: {look['quality']}" + (f" ({flaws})" if flaws else "") + f". {look.get('reason', '')}".rstrip(),
+                 "good", click=url or None, attach=(url.rstrip("/") + "/gallery-photo/" + shot) if url and shot else None)
+    requests_({"id": r["id"], "state": "done"}, who="Workshop", quiet=True)
+    if shot:
+        try:
+            gallery(shot, r["who"])   # History's gallery says who the part was for
+        except ValueError:
+            pass
+    return r
+
+
+def _requests(change, who, quiet=False):
     try:
         rows = json.load(open(REQUESTS, encoding="utf-8"))
     except (OSError, ValueError):
@@ -2121,7 +2183,7 @@ def _requests(change, who):
                 raise ValueError("state is open, taken, done or dropped")
             r.update(state=change["state"], by=who, t_state=time.time())
             record(f"request {change['state']}: {r['what']}", "", who=who)
-            if change["state"] == "done":   # the person who asked hears it is ready, on the household's printer alerts
+            if change["state"] == "done" and not quiet:   # the person who asked hears it is ready, on the household's printer alerts
                 request_push(f"Ready to collect: {r['what']}", f"For {r['who']}" + (f", printed by {who}" if who and who != "?" else "") + ".", "good")
         else:
             what = str(change.get("what", "")).strip()[:120]
@@ -4371,7 +4433,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.send(200, queue_who(jobs, lines))
         if p == "/api/week" and self.command == "GET":   # the Sunday recap's lines for the last 7 days, read-only (Khalid, 1 Dec)
             try:
-                return self.send(200, {"lines": week_lines(history(200), time.time())})
+                return self.send(200, {"lines": week_lines(history(200), time.time(), requests_())})
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": f"could not read it: {e}"})
         if p in ("/api/health", "/api/costs", "/api/plan", "/api/spoolman"):   # read-only views built by tools/insights.py

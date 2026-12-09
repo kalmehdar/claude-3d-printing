@@ -36,3 +36,13 @@ workshop.history = lambda n=30: []
 os.remove(workshop.WEEKLY)
 assert workshop.weekly_recap(now) is None and len(pushes) == 1             # a quiet week sends nothing
 print("ok")
+
+# the family's lines (8 Dec 2026): made for whom, asked and waiting, roughly what the filament cost
+reqs = [{"what": "Name keychain", "who": "Sara", "state": "done", "t": now - 3600, "t_state": now - 600},
+        {"what": "Bathroom hook", "who": "Mum", "state": "open", "t": now - 7200},
+        {"what": "Old ask", "who": "Ali", "state": "done", "t": now - 30 * 86400, "t_state": now - 20 * 86400}]
+fam = workshop.family_lines(reqs, [{"total_g": 200}, {"total_g": 300}], now, prices={"PLA": 20.0, "PETG": 30.0})
+assert fam == ["Made for the family: Name keychain for Sara.", "2 asked for this week, 1 still waiting.",
+               "Filament this week cost about £12.50."], fam
+assert workshop.family_lines([], [], now, prices={}) == []
+assert workshop.week_lines(rows, now, reqs=[])[:len(lines)] == lines   # no requests: the same recap as before

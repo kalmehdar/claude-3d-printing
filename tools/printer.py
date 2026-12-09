@@ -67,7 +67,7 @@ def load_conf():
     return CFG
 
 
-def push(title, text="", level="info", click=None):
+def push(title, text="", level="info", click=None, attach=None):
     """Phone push through ntfy if "ntfy_topic" is set in printer.json: True sent, False failed, None not set up.
     The topic name is the only key: anyone who knows it can read the alerts, so keep it long and out of git."""
     topic = load_conf().get("ntfy_topic")
@@ -77,6 +77,8 @@ def push(title, text="", level="info", click=None):
             "tags": [{"good": "white_check_mark", "warn": "warning", "bad": "x"}.get(level, "printer")]}
     if click:
         body["click"] = click
+    if attach:   # a picture the phone fetches itself (a Workshop address: home network or tailnet)
+        body["attach"] = attach
     req = urllib.request.Request(CFG.get("ntfy_server", "https://ntfy.sh"), data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json", "User-Agent": "claude-3d-printing"})
     try:
