@@ -27,7 +27,8 @@ async function previewGcode(name) {
   const body = openSheet("Preview: " + name, `<div class="viewer" id="gv"><div class="msg" id="gvMsg">Loading the toolpath...</div></div>
     <div class="layerbar"><span class="note">Layer</span><input type="range" id="gvLayer" min="1" max="1" value="1" aria-label="Layer"><b id="gvLayerN">-</b></div>
     <label class="check" style="margin:8px 0 0"><input type="checkbox" id="gvOnly"> Show only this layer</label>
-    <div class="legend" id="gvLegend"></div><div class="result" id="gvInfo"></div>
+    <div class="legend" id="gvLegend"></div>
+    <div class="swatches" id="gvSwatches" hidden><span class="note">Try a colour on <b id="gvSwT">T0</b>:</span></div><div class="result" id="gvInfo"></div>
     <div class="actions"><button class="btn" id="gvQueue">Add to queue</button><button class="btn primary" id="gvPrint">Print</button></div>`);
   body.querySelector("#gvQueue").onclick = () => addToQueue(name);
   body.querySelector("#gvPrint").onclick = () => { const st = S.status?.print_stats.state; if (st === "printing" || st === "paused") return toast("A print is running. Queue it instead.", true); bedCheck(name); };
@@ -51,7 +52,39 @@ async function previewGcode(name) {
   const show = () => { const L = +sl.value, start = only.checked ? g.layers[L - 1].start : 0, end = L < n ? g.layers[L].start : g.count;
     geo.setDrawRange(start * 2, (end - start) * 2); body.querySelector("#gvLayerN").textContent = `${L} / ${n} · ${g.layers[L - 1].z.toFixed(2)} mm`; };
   sl.oninput = show; only.onchange = show; show();
-  body.querySelector("#gvLegend").innerHTML = [...g.tools].sort().map(t => `<span><i style="background:${S.colours[t] || DEFAULT_COLOURS[t % 4]}"></i>T${t}</span>`).join("");
+  // colour customiser: each head's swatch opens a picker; the file's own colours first, else what is loaded. Remembered per file on this device.
+  const key = "workshop-preview-colours:" + name, meta = S.meta[name] || {};
+  const fileCols = (meta.filament_colors || String(meta.filament_colour || "").split(";")).map(c => /^#?[0-9a-f]{6}/i.test(c || "") ? "#" + c.replace("#", "").slice(0, 6) : "");
+  const base = t => fileCols[t] || S.colours[t] || DEFAULT_COLOURS[t % 4];
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(key) || "{}"); } catch (e) {}
+  const cur = {}; [...g.tools].forEach(t => cur[t] = saved[t] || base(t));
+  let pick = Math.min(...g.tools);
+  const recolour = () => { const cs = {}; for (const t in cur) cs[t] = new THREE.Color(cur[t]);
+    const c = geo.attributes.color.array; for (let k = 0; k < g.count; k++) { const cc = cs[g.segTool[k]]; if (!cc) continue;
+      for (let q = 0; q < 6; q += 3) { c[k * 6 + q] = cc.r; c[k * 6 + q + 1] = cc.g; c[k * 6 + q + 2] = cc.b; } }
+    geo.attributes.color.needsUpdate = true;
+    try { const diff = {}; for (const t in cur) if (cur[t].toLowerCase() !== base(+t).toLowerCase()) diff[t] = cur[t];
+      Object.keys(diff).length ? localStorage.setItem(key, JSON.stringify(diff)) : localStorage.removeItem(key); } catch (e) {}
+    legend(); };
+  const PRESETS = [["White", "#f4f4f2"], ["Black", "#1c1d21"], ["Grey", "#8a8d93"], ["Red", "#c8102e"], ["Orange", "#f07c1f"], ["Yellow", "#f4c032"],
+    ["Green", "#3fa34d"], ["Blue", "#1f5fbf"], ["Purple", "#7a4fb5"], ["Pink", "#f2a7b8"], ["Hot pink", "#e04f8e"], ["Brown", "#7a5230"]];
+  const sw = body.querySelector("#gvSwatches");
+  sw.insertAdjacentHTML("beforeend", PRESETS.map(([n, h]) => `<button class="sw" type="button" data-c="${h}" title="${n}" aria-label="${n}" style="background:${h}"></button>`).join("")
+    + `<label class="sw custom" title="Any colour"><input type="color" id="gvAny" aria-label="Any colour"></label><button class="btn" type="button" id="gvReset">Reset</button>`);
+  sw.querySelectorAll("button.sw").forEach(b => b.onclick = () => { cur[pick] = b.dataset.c; recolour(); });
+  const any = sw.querySelector("#gvAny"); any.oninput = () => { cur[pick] = any.value; recolour(); };
+  sw.querySelector("#gvReset").onclick = () => { for (const t in cur) cur[t] = base(+t); recolour(); };
+  function legend() {
+    const lg = body.querySelector("#gvLegend");
+    lg.innerHTML = [...g.tools].sort().map(t => `<button type="button" class="headchip${t === pick ? " on" : ""}" data-t="${t}" aria-pressed="${t === pick}" title="Change the preview colour of head ${t + 1}"><i style="background:${cur[t]}"></i>T${t} <span class="note">head ${t + 1}</span></button>`).join("")
+      + (Object.keys(cur).some(t => cur[t].toLowerCase() !== (S.colours[t] || "").toLowerCase()) ? `<span class="note">Preview colours only: the printer prints what is loaded.</span>` : "");
+    lg.querySelectorAll(".headchip").forEach(b => b.onclick = () => { pick = +b.dataset.t; sw.hidden = false; any.value = cur[pick]; body.querySelector("#gvSwT").textContent = "T" + pick; legend(); });
+  }
+  any.value = cur[pick]; body.querySelector("#gvSwT").textContent = "T" + pick;
+  ensureMeta([name]).then(() => { const m = S.meta[name] || {}; const fc = (m.filament_colors || String(m.filament_colour || "").split(";"));
+    fc.forEach((c, t) => { if (/^#?[0-9a-f]{6}/i.test(c || "")) fileCols[t] = "#" + c.replace("#", "").slice(0, 6); });
+    for (const t in cur) if (!saved[t]) cur[t] = base(+t); recolour(); });
+  recolour();
 }
 // Workshop's /api/toolpath (int16 polylines, see toolpath() in workshop.py) as the segment arrays the 3D views draw: {pos, col, count, layers: [{z, start}], tools}. 38 MB of G-code became 0.6 MB (24 Nov 2026).
 function decodeToolpath(buf) {
@@ -64,16 +97,16 @@ function decodeToolpath(buf) {
   let count = 0;
   for (let i = 0; i < n; i++) { segAt[i] = count; if (i && !st[i]) count++; }
   segAt[n] = count;
-  const pos = new Float32Array(count * 6), col = new Float32Array(count * 6), tools = new Set();
+  const pos = new Float32Array(count * 6), col = new Float32Array(count * 6), segTool = new Uint8Array(count), tools = new Set();
   for (let i = 1, k = 0; i < n; i++) {
     if (st[i]) continue;
-    const o = k * 6, a = (i - 1) * 3, b = i * 3, cc = cols[tl[i]] || cols[0]; tools.add(tl[i]);
+    const o = k * 6, a = (i - 1) * 3, b = i * 3, cc = cols[tl[i]] || cols[0]; tools.add(tl[i]); segTool[k] = tl[i];
     pos[o] = xyz[a] / 100; pos[o + 1] = xyz[a + 1] / 100; pos[o + 2] = xyz[a + 2] / 100;
     pos[o + 3] = xyz[b] / 100; pos[o + 4] = xyz[b + 1] / 100; pos[o + 5] = xyz[b + 2] / 100;
     for (let q = 0; q < 2; q++) { col[o + q * 3] = cc.r; col[o + q * 3 + 1] = cc.g; col[o + q * 3 + 2] = cc.b; }
     k++;
   }
-  return {pos, col, count, tools, layers: [...lz].map((z, j) => ({z, start: segAt[lp[j]]}))};
+  return {pos, col, count, tools, segTool, layers: [...lz].map((z, j) => ({z, start: segAt[lp[j]]}))};
 }
 
 /* ---------- live 3D: the running print's toolpath, printed layers solid, the rest a faint ghost ---------- */
