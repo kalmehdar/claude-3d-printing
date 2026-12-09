@@ -34,7 +34,7 @@ function fileActs(path) {
 function fileHeads(m) {
   const w = m.filament_weights || m.filament_weight || [], cols = m.filament_colors || String(m.filament_colour || "").split(";"), types = String(m.filament_type || "").split(";");
   const tc = (S.status || {}).print_task_config || {}, used = w.map((g, i) => g > 0 ? i : -1).filter(i => i >= 0);
-  if (!used.length) return {dots: "", words: "", need: [], warn: []};
+  if (!used.length) return {dots: "", words: "", need: [], warn: [], notes: []};
   const loadedHex = i => ((tc.filament_color_rgba || [])[i] || "").slice(0, 6);
   const need = [], warn = [], hexOf = i => String(cols[i] || "").replace("#", "").slice(0, 6) || loadedHex(i);
   const far = (a, b) => { if (!/^[0-9a-f]{6}$/i.test(a) || !/^[0-9a-f]{6}$/i.test(b)) return false;
