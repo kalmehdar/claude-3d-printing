@@ -36,7 +36,11 @@ async function previewGcode(name) {
   ensureMeta([name]).then(() => { const m = S.meta[name] || {};
     body.querySelector("#gvInfo").innerHTML = [m.estimated_time && `About <b>${hm(m.estimated_time)}</b>`, m.filament_weight_total && `<b>${Math.round(m.filament_weight_total)} g</b> of filament`, m.layer_height && `${m.layer_height} mm layers`, m.object_height && `${m.object_height} mm tall`, m.slicer && `sliced in ${esc(m.slicer)}`].filter(Boolean).join(" · ") || "No slicer details in this file."; });
   let g;   // Workshop's compact toolpath with every feature (4.3 MB for the ghost cap, not the 38 MB G-code)
-  try { const r = await fetch("/api/toolpath?all=1&file=" + enc(name)); if (!r.ok) throw new Error("HTTP " + r.status); g = decodeToolpath(await r.arrayBuffer()); }
+  // drawn in the colours the file was sliced for, not what the heads hold now (Khalid, 9 Dec 2026), like the Files dots
+  await ensureMeta([name]).catch(() => {});
+  const fc = (S.meta[name] || {}).filament_colors || String((S.meta[name] || {}).filament_colour || "").split(";");
+  const colours = S.colours.map((c, i) => /^#?[0-9a-f]{6}$/i.test(String(fc[i] || "").trim()) ? "#" + String(fc[i]).trim().replace("#", "") : c);
+  try { const r = await fetch("/api/toolpath?all=1&file=" + enc(name)); if (!r.ok) throw new Error("HTTP " + r.status); g = decodeToolpath(await r.arrayBuffer(), colours); }
   catch (e) { body.querySelector("#gvMsg").textContent = "Could not load the file: " + e.message; return; }
   if (!g.count) { body.querySelector("#gvMsg").textContent = "No extrusion moves found in this file."; return; }
   body.querySelector("#gvMsg").remove();
@@ -51,16 +55,16 @@ async function previewGcode(name) {
   const show = () => { const L = +sl.value, start = only.checked ? g.layers[L - 1].start : 0, end = L < n ? g.layers[L].start : g.count;
     geo.setDrawRange(start * 2, (end - start) * 2); body.querySelector("#gvLayerN").textContent = `${L} / ${n} · ${g.layers[L - 1].z.toFixed(2)} mm`; };
   sl.oninput = show; only.onchange = show; show();
-  body.querySelector("#gvLegend").innerHTML = [...g.tools].sort().map(t => `<span><i style="background:${S.colours[t] || DEFAULT_COLOURS[t % 4]}"></i>T${t}</span>`).join("");
+  body.querySelector("#gvLegend").innerHTML = [...g.tools].sort().map(t => `<span><i style="background:${colours[t] || DEFAULT_COLOURS[t % 4]}"></i>T${t}</span>`).join("");
 }
 // Workshop's /api/toolpath (int16 polylines, see toolpath() in workshop.py) as the segment arrays the 3D views draw: {pos, col, count, layers: [{z, start}], tools}. 38 MB of G-code became 0.6 MB (24 Nov 2026).
-function decodeToolpath(buf) {
+function decodeToolpath(buf, colours = S.colours) {
   const dv = new DataView(buf);
   if (String.fromCharCode(...new Uint8Array(buf, 0, 4)) !== "WTP1") throw new Error("not a toolpath");
   const n = dv.getUint32(4, true), nl = dv.getUint32(8, true);
   const xyz = new Int16Array(buf.slice(12, 12 + 6 * n)), tl = new Uint8Array(buf, 12 + 6 * n, n), st = new Uint8Array(buf, 12 + 7 * n, n);
   const lz = new Float32Array(buf.slice(12 + 8 * n, 12 + 8 * n + 4 * nl)), lp = new Uint32Array(buf.slice(12 + 8 * n + 4 * nl, 12 + 8 * n + 8 * nl));
-  const cols = S.colours.map(h => new THREE.Color(h || "#888")), segAt = new Uint32Array(n + 1);
+  const cols = colours.map(h => new THREE.Color(h || "#888")), segAt = new Uint32Array(n + 1);
   let count = 0;
   for (let i = 0; i < n; i++) { segAt[i] = count; if (i && !st[i]) count++; }
   segAt[n] = count;
