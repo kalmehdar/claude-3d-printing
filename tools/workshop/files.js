@@ -28,17 +28,23 @@ function fileActs(path) {
   const prev = `<button class="btn sm" data-prev="${esc(path)}">Preview</button>`;
   return busy ? prev : prev + `<button class="btn sm" data-q="${esc(path)}">Queue</button><button class="btn sm primary" data-print="${esc(path)}">Print</button><button class="btn sm ghost danger" data-del="${esc(path)}" aria-label="Delete ${esc(path)}">Delete</button>`;
 }
-// which heads a file prints with, as dots in the colour each head has loaded now (what will come out: a file sliced elsewhere
-// often carries the profile's default colour, so its own colours are not trusted), and any head loaded with a different material
+// which heads a file prints with, as dots in the colour the file was sliced for (Khalid, 9 Dec 2026: Files shows the colour
+// intended for the print, not what the printer has loaded), plus a note for any head loaded with a different material or a
+// clearly different colour, so a yellow head under a file meant for light blue is caught before Print
 function fileHeads(m) {
   const w = m.filament_weights || m.filament_weight || [], cols = m.filament_colors || String(m.filament_colour || "").split(";"), types = String(m.filament_type || "").split(";");
   const tc = (S.status || {}).print_task_config || {}, used = w.map((g, i) => g > 0 ? i : -1).filter(i => i >= 0);
-  if (!used.length) return {dots: "", words: "", need: []};
-  const need = [], hexOf = i => ((tc.filament_color_rgba || [])[i] || "").slice(0, 6) || String(cols[i] || "").replace("#", "").slice(0, 6);
+  if (!used.length) return {dots: "", words: "", need: [], warn: []};
+  const loadedHex = i => ((tc.filament_color_rgba || [])[i] || "").slice(0, 6);
+  const need = [], warn = [], hexOf = i => String(cols[i] || "").replace("#", "").slice(0, 6) || loadedHex(i);
+  const far = (a, b) => { if (!/^[0-9a-f]{6}$/i.test(a) || !/^[0-9a-f]{6}$/i.test(b)) return false;
+    const p = h => [0, 2, 4].map(k => parseInt(h.slice(k, k + 2), 16)), x = p(a), y = p(b);
+    return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]) > 60; };
   const words = used.map(i => { const lt = (tc.filament_type || [])[i];
     if (lt && types[i] && lt.toUpperCase() !== types[i].toUpperCase()) need.push(`T${i} needs ${types[i]} (${lt} is loaded)`);
+    else if (far(hexOf(i), loadedHex(i))) warn.push(`T${i} needs ${headColourName(hexOf(i))} (${headColourName(loadedHex(i))} is loaded)`);
     return `T${i} ${headColourName(hexOf(i))} ${types[i] || ""} ${Math.round(w[i])} g`.replace(/\s+/g, " ").trim(); });
-  return {dots: `<span class="hdots" title="${esc(words.join(", "))}">${used.map(i => `<i style="background:#${esc(hexOf(i) || "888888")}"></i>`).join("")}</span>`, words: words.join(", "), need};
+  return {dots: `<span class="hdots" title="${esc(words.join(", "))}">${used.map(i => `<i style="background:#${esc(hexOf(i) || "888888")}"></i>`).join("")}</span>`, words: words.join(", "), need, warn, notes: need.concat(warn)};
 }
 let filesErr = "";
 async function loadFiles() {
@@ -74,11 +80,11 @@ function renderFiles() {
       const acts = `${!grouped && modelOf(f.path) ? `<button class="btn sm primary" data-reslice="${esc(f.path)}">Slice again with what's loaded</button>` : ""}${fileActs(f.path)}`, fh = fileHeads(m);
       const state = f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : "";
       return head + issue({icon, id: (grouped ? "F-" : "N-") + (i + 1), title: esc(f.path.replace(/\.gcode$/i, "")), tip: f.path,
-        detail: [state ? esc(state) : "", fh.need.length ? `<span class="hneed">${esc(fh.need.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
+        detail: [state ? esc(state) : "", fh.notes.length ? `<span class="hneed">${esc(fh.notes.join("; "))}</span>` : ""].filter(Boolean).join(" · "),
         meta: [fh.dots, m.estimated_time ? hm(m.estimated_time) : "", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" : "", purgeTag(m), c, thumbUrl(f.path, m) ? `<i class="mini" style="background-image:url('${thumbUrl(f.path, m)}')"></i>` : ""],
         acts, panel: (thumbUrl(f.path, m) ? `<div class="pimg" style="background-image:url('${thumbUrl(f.path, m)}'),radial-gradient(circle at 50% 40%,var(--stage),var(--stage-2) 75%)"></div>` : "") +
           pkv([["Slicer time", m.estimated_time ? hm(m.estimated_time) : ""], ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (c ? " · " + c : "") : ""], ["Purge", purgeWords(m)],
-               ["Heads", esc(fh.words) + (fh.need.length ? `<br><span class="hneed">${esc(fh.need.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
+               ["Heads", esc(fh.words) + (fh.notes.length ? `<br><span class="hneed">${esc(fh.notes.join("; "))}</span>` : "")], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
                ["Sliced with", esc(m.slicer || "")], ["On the printer", day(f.modified)], ["Size", f.size ? (f.size / 1048576).toFixed(1) + " MB" : ""],
                ["State", f.path === now ? "printing now" : queued.has(f.path) ? "in the queue" : ""]])}); };
     box.innerHTML = (shown.map((f, i) => row(f, i, true)).join("") + more + fold(other.map((f, i) => row(f, i, false)).join(""))) || none;
@@ -87,7 +93,7 @@ function renderFiles() {
   const card = f => { const m = S.meta[f.path] || {};
     return `<div class="fcard"><div class="img" style="background-image:url('${thumbUrl(f.path, m)}')"></div><div class="body">
       <div class="t" title="${esc(f.path)}">${esc(f.path.replace(/\.gcode$/i, ""))}</div>
-      <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).need.length ? `<div class="s hneed">${esc(fileHeads(m).need.join("; "))}</div>` : ""}
+      <div class="s">${fileHeads(m).dots} ${m.estimated_time ? hm(m.estimated_time) : ""}${m.filament_weight_total ? " · " + Math.round(m.filament_weight_total) + " g" : ""}${m.purge_g >= 0.1 ? " · purge " + gstr(m.purge_g) + " g" : ""}${cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : ""}</div>${fileHeads(m).notes.length ? `<div class="s hneed">${esc(fileHeads(m).notes.join("; "))}</div>` : ""}
       <div class="s">${day(f.modified)}${m.slicer ? " · " + esc(m.slicer) : ""}</div>
       <div class="acts">${other.includes(f) && modelOf(f.path) ? `<button class="btn sm primary" data-reslice="${esc(f.path)}">Slice again with what's loaded</button>` : ""}${fileActs(f.path)}</div>
     </div></div>`; };
