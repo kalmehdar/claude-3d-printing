@@ -73,12 +73,18 @@ function render() {
   let guess = false;
   const rm = active && S.tc && S.tcFor === ps.filename ? S.tc.remain || [] : [];   // the slicer's minutes left by file position (time_left in workshop.py)
   let rNow = rm.length ? rm[0][1] : 0; for (const [at, m] of rm) { if (at > pos) break; rNow = m; }
-  const rDone = rm.length ? rm[0][1] - rNow : 0;
-  if (ps.state === "printing" && rDone >= 15 && ps.print_duration) left = rNow * ps.print_duration / rDone;
+  // Pace from when the slicer's clock started moving (layer 1 under way), not from print_duration: the printer starts that
+  // clock at the load purge, so loading and bed probing read as slow printing (10 Dec: 25 min of prep showed 12 h for a 5 h print)
+  if (!active || !rm.length) S.pace = null;
+  else if ((!S.pace || S.pace.file !== ps.filename) && rNow < rm[0][1]) S.pace = {file: ps.filename, d0: ps.print_duration, r0: rNow};
+  const paced = S.pace && S.pace.file === ps.filename ? S.pace.r0 - rNow : 0;   // slicer minutes this page has watched
+  const kAcc = ACC && ACC.n >= 2 ? ACC.time : 1;
+  if (ps.state === "printing" && paced >= 10) left = rNow * (ps.print_duration - S.pace.d0) / paced;
+  else if (ps.state === "printing" && S.pace) { left = rNow * 60 * kAcc; guess = true; }   // printing but too early to pace: the slicer's minutes left
   else if (ps.state === "printing" && ds.progress > 0.02) { const d = ps.print_duration || ps.total_duration || 0;   // a drying run never extrudes, so print_duration stays 0
     left = d * (1 - ds.progress) / ds.progress; }
   else if (active && est) {   // early on: the slicer's estimate, corrected by what past prints really took
-    const k = ACC && ACC.n >= 2 ? ACC.time : 1, prep = ACC && ACC.n >= 2 && !(info.current_layer > 0) ? ACC.prep_min * 60 : 0;
+    const k = kAcc, prep = ACC && ACC.n >= 2 && !(info.current_layer > 0) ? ACC.prep_min * 60 : 0;
     left = Math.max(est * k - ps.print_duration, 0) + prep; guess = true; }
   $("#kLeft").textContent = left != null ? (guess ? "about " : "") + hm(left) : "-";
   $("#kEnd").textContent = left != null ? (guess ? "about " : "") + clock(new Date(Date.now() + left * 1000)) : "-";
