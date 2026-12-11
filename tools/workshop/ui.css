@@ -159,7 +159,7 @@ input:focus,select:focus,textarea:focus{outline:none;border-color:var(--accent)!
 .hneed{color:var(--warn)}
 #maintCard{scroll-margin-top:64px}#maintList .issue{padding-block:6px}#maintList .issue .id{display:none}#maintList .issue{grid-template-columns:16px minmax(0,1fr) auto auto}
 #maintList .issue .ttl{white-space:normal;flex-wrap:wrap;row-gap:2px}#maintList .issue .ttl small{flex-basis:100%;white-space:normal}
-#maintList .issue .acts{opacity:1;position:static;transform:none;background:none;padding:0}   /* "Done" always visible: it was hover-only, and a due job's words were cut off */
+:is(#maintList,#qList) .issue .acts{opacity:1;position:static;transform:none;background:none;padding:0}   /* "Done" always visible: it was hover-only, and a due job's words were cut off */
 .rqform{display:grid;grid-template-columns:minmax(0,2fr) 64px minmax(0,1fr) minmax(0,1.4fr) auto;grid-template-areas:"what qty col note ask";gap:8px;margin:4px 0 10px}
 .rqform input{height:30px;border-radius:var(--r2);border:1px solid var(--line2);background:var(--panel2);padding:0 9px;min-width:0}
 #rqWhat{grid-area:what}#rqQty{grid-area:qty}#rqColour{grid-area:col}#rqNote{grid-area:note}#rqAdd{grid-area:ask}

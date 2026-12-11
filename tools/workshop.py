@@ -484,6 +484,15 @@ ADVICE = [   # printer messages seen on the U1, and what the person should do ab
 ]
 
 
+def queue_jumps(current, order):
+    """The job ids to send to Moonraker's jump, in turn, so the queue reads `order` (Khalid, 11 Dec: "drop and adjust the
+    queue"). A jump moves one job to the front, so jumping the wanted order backwards leaves it in that order. Raises
+    ValueError when `order` is not exactly the jobs queued now (the page was stale): nothing is moved then."""
+    if len(set(order)) != len(order) or sorted(order) != sorted(current):
+        raise ValueError("the queue changed meanwhile: reload it and try again")
+    return list(reversed(order))
+
+
 def queue_who(jobs, lines):
     """{job_id: who} for queued jobs: the person whose "queued" (or "sliced and queued") entry for that file is nearest the
     job's time_added, within ten minutes. Adds that went straight to Moonraker (printer.py on a laptop) were never logged."""
@@ -4464,6 +4473,25 @@ class Handler(http.server.BaseHTTPRequestHandler):
                                         "print": re.sub(r"_\d{14}$", "", f["path"][:-4])} for f in vids[:40]])
             except (OSError, ValueError, KeyError) as e:
                 return self.send(502, {"error": str(e)})
+        if p == "/api/queue-order" and self.command == "POST":   # {order: [job_id, ...]}: the whole queue, in its new order
+            try:
+                order = [str(x)[:40] for x in json.loads(self.body() or b"{}")["order"]]
+                jobs = _get("/server/job_queue/status", timeout=5).get("queued_jobs") or []
+                jumps = queue_jumps([j.get("job_id") for j in jobs], order)
+            except (KeyError, TypeError) as e:
+                return self.send(400, {"error": "order is the list of queued job ids: " + str(e)})
+            except ValueError as e:
+                return self.send(409, {"error": str(e)})
+            except OSError as e:
+                return self.send(502, {"error": str(e)})
+            try:
+                for jid in jumps:
+                    moonraker("POST", "/server/job_queue/jump?job_id=" + urllib.parse.quote(jid), timeout=10).read()
+            except OSError as e:
+                return self.send(502, {"error": f"the queue is only partly reordered: {e}; reload it"})
+            files = {j.get("job_id"): j.get("filename") for j in jobs}
+            record("put the queue in a new order: " + ", ".join(re.sub(r"\.gcode$", "", files.get(i) or i) for i in order), "", who=actor(self))
+            return self.send(200, {"order": order})
         if p == "/api/queue-who":   # who added each queued job, from the activity log
             import printer
             try:
