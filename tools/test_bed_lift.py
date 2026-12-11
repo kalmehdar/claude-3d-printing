@@ -34,6 +34,14 @@ s = fake(30.0)
 z = w.lift_after_print("a.gcode", wait=1)
 assert z == w.view_height(30.0) and s == ["SET_KINEMATIC_POSITION Z=200", "G90", f"G1 Z{z} F600", "M400", "M84"], s
 assert not any(c.startswith(("G28", "G1 X", "G1 Y")) or " X" in c or " Y" in c for c in s), s   # Z only, never homes
+# after the photos the bed goes all the way down from the Z the lift left, Z only, motors off (Khalid, 11 Dec)
+s = fake(30.0)
+assert w.bed_down_after_print("a.gcode") == w.BED_BOTTOM and s == [f"SET_KINEMATIC_POSITION Z={z}", "G90", "G1 Z270 F600", "M400", "M84"], s
+s = fake(30.0)
+assert w.bed_down_after_print("a.gcode") is None and s == []   # already at the bottom: nothing sent
+w.forget_z()
+s = fake(30.0)
+assert w.bed_down_after_print("a.gcode") is None and s == []   # nobody vouches for Z: never moved from a guess
 s = fake(195.0)
 assert w.lift_after_print("tall.gcode", wait=1) is None and s == []   # PRINT_END does not park tall parts at Z200
 s = fake(30.0, homed="xyz")
