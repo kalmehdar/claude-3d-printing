@@ -16,7 +16,8 @@ function makeViewer(host) {
   return {scene, camera, controls, renderer, dispose() { alive = false; renderer.dispose(); },
     frame(box) { const c = box.getCenter(new THREE.Vector3()), r = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 10);
       const fit = r / Math.sin(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.min(1, camera.aspect);   // whole model in view on any screen shape
-      const dir = new THREE.Vector3(0.45, -0.8, 0.55).normalize();
+      const sz = box.getSize(new THREE.Vector3()), flat = sz.z < 0.15 * Math.max(sz.x, sz.y);   // a sign or a plate: look down on it, so its face shape reads (11 Dec, the olive Yusuf showed as a thin strip)
+      const dir = (flat ? new THREE.Vector3(0.25, -0.55, 0.8) : new THREE.Vector3(0.45, -0.8, 0.55)).normalize();
       controls.target.copy(c); camera.position.copy(c).addScaledVector(dir, fit * 0.85); camera.near = r / 50; camera.far = fit * 20; camera.updateProjectionMatrix(); },
     bed(mm, cx = 0, cy = 0) { const g = new THREE.Group(); const plate = new THREE.Mesh(new THREE.PlaneGeometry(mm, mm), new THREE.MeshBasicMaterial({color: 0x23252b, transparent: true, opacity: 0.85}));
       g.add(plate); const grid = new THREE.GridHelper(mm, mm / 10, 0x34363d, 0x2a2c32); grid.rotation.x = Math.PI / 2; grid.position.z = 0.05; g.add(grid); g.position.set(cx, cy, -0.1); scene.add(g); }};
@@ -49,7 +50,11 @@ async function previewGcode(name) {
   const lines = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({vertexColors: true}));
   const bedMm = (DESIGNS && DESIGNS.bed) || 270;
   v.scene.add(lines); v.bed(bedMm, bedMm / 2, bedMm / 2);
-  geo.computeBoundingBox(); v.frame(geo.boundingBox);
+  // frame the part, not layer 1's prime line along the front edge and its brim, which pulled the view off to one side (11 Dec)
+  const zFrom = g.layers.length > 2 ? g.layers[1].z - 1e-3 : -Infinity, box = new THREE.Box3(), p = new THREE.Vector3();
+  for (let i = 0; i < g.pos.length; i += 3) if (g.pos[i + 2] >= zFrom) box.expandByPoint(p.set(g.pos[i], g.pos[i + 1], g.pos[i + 2]));
+  if (box.isEmpty()) { geo.computeBoundingBox(); box.copy(geo.boundingBox); }
+  v.frame(box);
   const sl = body.querySelector("#gvLayer"), only = body.querySelector("#gvOnly"), n = g.layers.length;
   sl.max = n; sl.value = n;
   const show = () => { const L = +sl.value, start = only.checked ? g.layers[L - 1].start : 0, end = L < n ? g.layers[L].start : g.count;
