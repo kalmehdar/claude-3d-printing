@@ -474,6 +474,13 @@ def t_light(a):
     return "Light " + ("on." if a.get("on", True) else "off.")
 
 
+def t_update(_):
+    """Put merged changes live: Workshop pulls GitHub main for its code and the almehdar profiles, then restarts."""
+    v = http("POST", "/api/update", {}, timeout=300)
+    lines = [f"{r['dir'].rsplit('/', 1)[-1]}: {r['old']} -> {r['new']}" + (f" ({r['error']})" if r.get("error") else "") for r in v["repos"]]
+    return "\n".join(lines + ["Restarting Workshop: give it 10 seconds." if v["restarting"] else "Already up to date; nothing restarted."])
+
+
 def t_health(_):
     h = http("GET", "/api/health")
     m = h["mesh"]
@@ -877,6 +884,7 @@ TOOLS = [
     ("printer_screen", "A picture of what the printer's own touchscreen shows right now.", {}, t_screen),
     ("printer_speed", "Set the print speed override (as on the printer screen), 50 to 150 percent; safe mid-print. Say why and watch the next layers after a big change.",
      {"percent": {"type": "integer", "minimum": 50, "maximum": 150}}, t_speed, ["percent"]),
+    ("printer_update_workshop", "Put merged changes live: Workshop pulls the latest main of claude-3d-printing and almehdar-infra (profiles, bench) from GitHub, fast-forward only, then restarts itself. Refused while printing, paused or a queue is running. Use after a pull request is merged; it never runs unmerged code.", {}, t_update),
     ("printer_light", "Turn the chamber light on or off.", {"on": {"type": "boolean"}}, t_light),
     ("printer_history", "Past prints, newest first: start time, result (done, cancelled, error), how long it took, grams per head "
      "(the printer's measured filament in the slicer's per-head shares; an estimate for a stopped print), who started it, and the "
