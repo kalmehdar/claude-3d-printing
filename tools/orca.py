@@ -70,6 +70,10 @@ SEAM = {"seam_position": "aligned", "seam_gap": "10%", "wipe_before_external_loo
         "seam_slope_entire_loop": "1", "seam_slope_inner_walls": "1"}
 INSIDE_FLOW = {"set_other_flow_ratios": "1", "inner_wall_flow_ratio": "1.05", "sparse_infill_flow_ratio": "1.05",
                "internal_solid_infill_flow_ratio": "1.05"}
+# Every slice, every preset (Khalid, 11 Dec: "set up all our prints to have a thicker skin"): the olive Yusuf's 1 mm top
+# skin sagged between 15% infill lines and streaked under ironing. A minimum, so presets with more top layers keep them;
+# --set top_shell_thickness=... still wins (a project's own settings never carry it, see CARRY).
+SKIN = {"top_shell_thickness": "1.6"}
 PRESETS = {
     "draft": {"layer_height": "0.28", "wall_loops": "2", "sparse_infill_density": "10%", "top_shell_layers": "3", "bottom_shell_layers": "3"},
     "standard": {},
@@ -82,9 +86,7 @@ PRESETS = {
     "solid": {"wall_loops": "4", "sparse_infill_density": "100%", "sparse_infill_pattern": "concentric",
               "internal_solid_infill_pattern": "concentric", "top_shell_layers": "5", "bottom_shell_layers": "5",
               "inner_wall_line_width": "0.5", **INSIDE_FLOW},
-    # 11 Dec: the olive Yusuf's 1 mm top skin sagged between 15% infill lines and streaked under ironing (Khalid: "make the
-    # skin thicker next time"); 1.6 mm on the faces people look at, in fine and polished.
-    "fine": {"layer_height": "0.12", "wall_loops": "3", "top_shell_layers": "7", "bottom_shell_layers": "5", "top_shell_thickness": "1.6"},
+    "fine": {"layer_height": "0.12", "wall_loops": "3", "top_shell_layers": "7", "bottom_shell_layers": "5"},
     # quality: same 0.2 mm layers, the outside printed gently so walls, corners and text come out clean, for 3-12% more time (fit card +12%, all settings together).
     # Measured 21 Nov on the U1 profile (fit card, gridfinity bin): slower outer walls, Arachne, precise outer wall, seam at the
     # back and a third wall each cost 0-6%; ironing alone cost 12-37%, so it lives in "polished".
@@ -137,8 +139,7 @@ PRESETS = {
                  # ironing 25% flow, 0.15 mm spacing, 40 mm/s: SUNLU PETG, two rounds on 22 Nov. Round 1 picked 20% of 10-40%;
                  # round 2 (labelled A-D, Khalid's pick A and B) showed 20 mm/s leaves diagonal streaks and 0.08 spacing adds
                  # nothing over 0.15. Filament not yet dried. ponytail: retest after drying.
-                 "ironing_type": "top", "ironing_speed": "40", "ironing_flow": "25%", "ironing_spacing": "0.15",
-                 "top_shell_thickness": "1.6"},
+                 "ironing_type": "top", "ironing_speed": "40", "ironing_flow": "25%", "ironing_spacing": "0.15"},
     # multi-colour on a tool changer: each head keeps its own colour, so most of the default purge is waste
     "low-waste": {"prime_volume": "20", "prime_tower_width": "20", "wipe_tower_no_sparse_layers": "1"},
     # grip: fuzzy skin on the outside, for handles and anything held (the default is too coarse to look good; 10 Ways to Hide
@@ -155,7 +156,7 @@ for _p in ("quality", "smooth", "figure", "polished"):   # every preset that car
 PRESET_KEYS = {k for p in PRESETS.values() for k in p}
 PRESET_WORDS = {"draft": "fast and rough: 0.28 mm, 2 walls, 10% infill", "standard": "the printer's own profile, unchanged",
                 "strong": "for parts that take load: 4 walls plus an extra one every other layer, 40% gyroid, thick top and bottom, inside walls and infill fused harder",
-                "solid": "the strongest: like strong, but 100% concentric infill (slow and heavy; brackets, hooks, clamps)", "fine": "smooth: 0.12 mm layers, 3 walls, a 1.6 mm top skin",
+                "solid": "the strongest: like strong, but 100% concentric infill (slow and heavy; brackets, hooks, clamps)", "fine": "smooth: 0.12 mm layers, 3 walls",
                 "quality": "clean walls and parts that fit for some more time: a gentle outer wall (45 mm/s, 1500 accel, tested 23 Nov), 3 walls, Arachne, precise outer wall, the 26 Nov seam (aligned, short scarf)",
                 "smooth": "the smoothest walls: quality's clean outside on 0.08 mm layers and a gentler outer wall (tested 23 Nov); about half again slower than 0.12; not for parts with supports",
                 "polished": "quality plus ironed flat tops (20% flow, the best of our test) (plaques, tags, lids): 12-40% more time",
@@ -636,7 +637,7 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
             sys.exit(f"no preset {preset!r}: {', '.join(PRESETS)}")
         keys = set(machine) | set(process) | {k for d in fil_data for k in d}
         asked = parse_sets(sets, keys | PRESET_KEYS)
-        overrides = {**PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
+        overrides = {**SKIN, **PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
         if overrides.get("alternate_extra_wall") == "1" and overrides.get("sparse_infill_pattern", process.get("sparse_infill_pattern")) == "lightning":
             overrides["alternate_extra_wall"] = "0"   # Orca: the extra wall breaks with lightning infill
             print("alternate extra wall turned off: it does not work with lightning infill", file=sys.stderr)
