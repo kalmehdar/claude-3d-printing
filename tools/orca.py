@@ -74,6 +74,23 @@ INSIDE_FLOW = {"set_other_flow_ratios": "1", "inner_wall_flow_ratio": "1.05", "s
 # skin sagged between 15% infill lines and streaked under ironing. A minimum, so presets with more top layers keep them;
 # --set top_shell_thickness=... still wins (a project's own settings never carry it, see CARRY).
 SKIN = {"top_shell_thickness": "1.6"}
+# Ironing switched on by hand used to get the profile's untested 10% flow at 0.15 mm (the streaky olive Yusuf, 11 Dec).
+# Now it gets the tested values unless any ironing value is chosen: 0.12 mm layers or finer, the 11 Dec round 2 winner
+# (eSUN PLA+, Khalid: tile 4, the only even top; 40% and 0.1 mm still showed diagonal lines, 40% at 0.08 showed the
+# infill through); coarser layers, the 22 Nov PETG test that "polished" uses.
+IRONING_FINE = {"ironing_flow": "50%", "ironing_spacing": "0.08", "ironing_speed": "30"}
+IRONING_COARSE = {"ironing_flow": "25%", "ironing_spacing": "0.15", "ironing_speed": "40"}
+
+
+def ironing_defaults(overrides, process):
+    """The tested ironing values to add when ironing is on and none of its values was chosen; else {}."""
+    if overrides.get("ironing_type", process.get("ironing_type", "no ironing")) == "no ironing":
+        return {}
+    if IRONING_FINE.keys() & overrides.keys():
+        return {}
+    return IRONING_FINE if float(overrides.get("layer_height", process.get("layer_height", "0.2"))) <= 0.12 else IRONING_COARSE
+
+
 PRESETS = {
     "draft": {"layer_height": "0.28", "wall_loops": "2", "sparse_infill_density": "10%", "top_shell_layers": "3", "bottom_shell_layers": "3"},
     "standard": {},
@@ -139,7 +156,7 @@ PRESETS = {
                  # ironing 25% flow, 0.15 mm spacing, 40 mm/s: SUNLU PETG, two rounds on 22 Nov. Round 1 picked 20% of 10-40%;
                  # round 2 (labelled A-D, Khalid's pick A and B) showed 20 mm/s leaves diagonal streaks and 0.08 spacing adds
                  # nothing over 0.15. Filament not yet dried. ponytail: retest after drying.
-                 "ironing_type": "top", "ironing_speed": "40", "ironing_flow": "25%", "ironing_spacing": "0.15"},
+                 "ironing_type": "top", **IRONING_COARSE},
     # multi-colour on a tool changer: each head keeps its own colour, so most of the default purge is waste
     "low-waste": {"prime_volume": "20", "prime_tower_width": "20", "wipe_tower_no_sparse_layers": "1"},
     # grip: fuzzy skin on the outside, for handles and anything held (the default is too coarse to look good; 10 Ways to Hide
@@ -638,6 +655,7 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
         keys = set(machine) | set(process) | {k for d in fil_data for k in d}
         asked = parse_sets(sets, keys | PRESET_KEYS)
         overrides = {**SKIN, **PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
+        overrides.update(ironing_defaults(overrides, process))
         if overrides.get("alternate_extra_wall") == "1" and overrides.get("sparse_infill_pattern", process.get("sparse_infill_pattern")) == "lightning":
             overrides["alternate_extra_wall"] = "0"   # Orca: the extra wall breaks with lightning infill
             print("alternate extra wall turned off: it does not work with lightning infill", file=sys.stderr)

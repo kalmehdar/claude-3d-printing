@@ -26,6 +26,13 @@ try:
 except SystemExit as e:
     assert "infill" in str(e)
 
+# ironing switched on by hand gets the tested values for its layer height; a chosen value or ironing off is left alone
+prof = {"ironing_type": "no ironing", "layer_height": "0.2", "ironing_flow": "10%"}
+assert orca.ironing_defaults({"ironing_type": "top", "layer_height": "0.12"}, prof) == orca.IRONING_FINE
+assert orca.ironing_defaults({"ironing_type": "topmost"}, prof) == orca.IRONING_COARSE
+assert orca.ironing_defaults({"ironing_type": "top", "ironing_flow": "30%"}, prof) == {}
+assert orca.ironing_defaults({"layer_height": "0.12"}, prof) == {}
+
 d = {"wall_loops": "2", "nozzle_temperature": ["250", "250"]}
 orca.apply(d, {"wall_loops": "4", "nozzle_temperature": "240", "not_here": "1"})
 assert d == {"wall_loops": "4", "nozzle_temperature": ["240", "240"]}   # lists keep their length, unknown keys are not added
