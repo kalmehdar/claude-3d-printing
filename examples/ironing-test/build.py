@@ -12,8 +12,16 @@ ROUND1 = {
     3: {"ironing_type": "top", "ironing_flow": "30%", "ironing_spacing": "0.1", "ironing_speed": "30"},
     4: {"ironing_type": "top", "ironing_flow": "40%", "ironing_spacing": "0.1", "ironing_speed": "30"},
 }
+# Round 1 (11 Dec): Khalid, "4 looked best but it can be improved a little more". Round 2: flow 40/50% x spacing 0.1/0.08.
+IRON = {"ironing_type": "top", "ironing_speed": "30"}
+ROUND2 = {
+    1: {**IRON, "ironing_flow": "40%", "ironing_spacing": "0.1"},    # round 1's 4 again, as the reference
+    2: {**IRON, "ironing_flow": "50%", "ironing_spacing": "0.1"},
+    3: {**IRON, "ironing_flow": "40%", "ironing_spacing": "0.08"},
+    4: {**IRON, "ironing_flow": "50%", "ironing_spacing": "0.08"},
+}
 
 if __name__ == "__main__":
-    plate.VARIANTS = ROUND1
+    plate.VARIANTS = ROUND2
     spots = {1: (95, 175), 2: (175, 175), 3: (95, 95), 4: (175, 95)}   # 2 x 2, tiles centred on their spot
     plate.build(sys.argv[1], sys.argv[2], int(sys.argv[3]) if len(sys.argv) > 3 else 1, name="tile", spots=spots)
