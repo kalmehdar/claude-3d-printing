@@ -1230,6 +1230,10 @@ def alert_change(prev, s, folder=None):
                 except (OSError, ValueError, KeyError) as e:
                     print("bed lift or gallery photo after the print failed:", e, flush=True)
                 finish_look(f)
+                try:
+                    bed_down_after_print(f)   # photos taken: bed all the way down for taking the part off (Khalid, 11 Dec)
+                except (OSError, ValueError, KeyError) as e:
+                    print("bed down after the print failed:", e, flush=True)
             threading.Thread(target=lift_then_look, daemon=True).start()
         if s["state"] in ("complete", "cancelled", "error") and not dry:   # what it really used comes off the spools
             try:
@@ -3332,6 +3336,37 @@ def lift_after_print(file, wait=120):
         BED_LOCK.release()
     record(f"bed up to the camera at Z{z} without homing", file, who="photo watch")
     return z
+
+
+BED_BOTTOM = 270.0   # PRINT_END's own lowest park (move_z_max_heigh 270.5); the U1's Z ends at 275
+
+
+def bed_down_after_print(file):
+    """Khalid, 11 Dec 2026: once the finished-part photos are taken, the bed goes all the way down so the part comes off
+    easily. Only from a Z Workshop vouches for (its own lift for the photo), only while the finished print is still the
+    last thing that happened, Z only, motors off after. None when it did not move."""
+    z = trusted_z()
+    if z is None or z >= BED_BOTTOM:
+        return None
+    if not BED_LOCK.acquire(blocking=False):   # someone is moving the bed: leave it to them
+        return None
+    try:
+        with moonraker("GET", "/printer/objects/query?print_stats=state&toolhead=homed_axes", timeout=5) as r:
+            st = json.load(r)["result"]["status"]
+        if st["print_stats"]["state"] != "complete" or st["toolhead"].get("homed_axes") or trusted_z() != z:
+            return None   # a new job, a home or another move since the photo: z is no longer where the bed is
+        try:
+            for cmd in (f"SET_KINEMATIC_POSITION Z={z}", "G90", f"G1 Z{BED_BOTTOM:g} F600", "M400", "M84"):
+                moonraker("POST", "/printer/gcode/script?script=" + urllib.parse.quote(cmd), timeout=120).read()
+        except BaseException:
+            forget_z()
+            motors_off_if_idle()
+            raise
+        remember_z(BED_BOTTOM)
+    finally:
+        BED_LOCK.release()
+    record(f"bed all the way down (Z{BED_BOTTOM:g}) after the finished-part photos", file, who="photo watch")
+    return BED_BOTTOM
 
 
 GALLERY = os.path.join(os.path.expanduser("~"), ".config", "claude-3d-printing", "gallery")
