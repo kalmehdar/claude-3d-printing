@@ -70,6 +70,10 @@ SEAM = {"seam_position": "aligned", "seam_gap": "10%", "wipe_before_external_loo
         "seam_slope_entire_loop": "1", "seam_slope_inner_walls": "1"}
 INSIDE_FLOW = {"set_other_flow_ratios": "1", "inner_wall_flow_ratio": "1.05", "sparse_infill_flow_ratio": "1.05",
                "internal_solid_infill_flow_ratio": "1.05"}
+# Every slice, every preset (Khalid, 11 Dec: "set up all our prints to have a thicker skin"): the olive Yusuf's 1 mm top
+# skin sagged between 15% infill lines and streaked under ironing. A minimum, so presets with more top layers keep them;
+# --set top_shell_thickness=... still wins (a project's own settings never carry it, see CARRY).
+SKIN = {"top_shell_thickness": "1.6"}
 PRESETS = {
     "draft": {"layer_height": "0.28", "wall_loops": "2", "sparse_infill_density": "10%", "top_shell_layers": "3", "bottom_shell_layers": "3"},
     "standard": {},
@@ -633,7 +637,7 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
             sys.exit(f"no preset {preset!r}: {', '.join(PRESETS)}")
         keys = set(machine) | set(process) | {k for d in fil_data for k in d}
         asked = parse_sets(sets, keys | PRESET_KEYS)
-        overrides = {**PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
+        overrides = {**SKIN, **PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
         if overrides.get("alternate_extra_wall") == "1" and overrides.get("sparse_infill_pattern", process.get("sparse_infill_pattern")) == "lightning":
             overrides["alternate_extra_wall"] = "0"   # Orca: the extra wall breaks with lightning infill
             print("alternate extra wall turned off: it does not work with lightning infill", file=sys.stderr)
