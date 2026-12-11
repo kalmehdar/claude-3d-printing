@@ -93,7 +93,10 @@ function render() {
   if (active) $("#lastCard").hidden = true;   // loadLast can run before the first status arrives and show the previous print mid-print
   $("#kDur").textContent = ps.print_duration ? hm(ps.print_duration) : "-";
   const jm = S.meta[ps.filename] || {}, jobCost = cost(jm.filament_weight_total, jm.filament_type);
-  const used = ps.filament_used ? (ps.filament_used / 1000).toFixed(1) + "\u00a0m used" : "", grams = jm.filament_weight_total ? Math.round(jm.filament_weight_total) + "\u00a0g" : "";   // "87" and "g" were split across lines
+  // grams so far, live: the printer's measured length as a share of the slicer's, times the slicer's grams per head
+  // (Khalid, 11 Dec: "4.4 m used of 98 g" mixed units, and the head's grams only dropped once the print ended)
+  const frac = active && jm.filament_total ? Math.min(1, (ps.filament_used || 0) / jm.filament_total) : 0, liveG = (jm.filament_weights || []).map(w => w * frac);
+  const used = frac && jm.filament_weight_total ? Math.round(jm.filament_weight_total * frac) + "\u00a0g used" : ps.filament_used ? (ps.filament_used / 1000).toFixed(1) + "\u00a0m used" : "", grams = jm.filament_weight_total ? Math.round(jm.filament_weight_total) + "\u00a0g" : "";   // "87" and "g" were split across lines
   $("#kFilL").textContent = jobCost ? "Cost" : "Filament";   // the print's cost up front: slicer grams at the spool's price (23 Nov)
   // the prime tower (tool-change purges and the tower itself) from the same read as the tool changes: plastic for the bin
   const tw = active && S.tc && S.tcFor === ps.filename && S.tc.tower_g >= 1 ? S.tc.tower_g : 0;
@@ -117,7 +120,7 @@ function render() {
   $("#slots").innerHTML = names.map((n, i) => { const e = s[n] || {}; const on = e.state === "ACTIVATE";
     const fs = feedState(i), loaded = fs ? fs.cls !== "empty" : (!tc.filament_exist || tc.filament_exist[i]);
     const canUnload = !active && (fs ? fs.cls === "in" : loaded && tc.filament_exist) && !(tc.filament_soft || [])[i];
-    const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g)) : null;
+    const sp = ((S.spools || {}).heads || {})["T" + i], left = sp ? Math.max(0, Math.round(sp.start_g - sp.used_g - (liveG[i] || 0))) : null;   // counts down during the print
     const rgba = (tc.filament_color_rgba || [])[i], odd = sp && loaded ? spoolMismatch(sp.spool, (tc.filament_type || [])[i], rgba) : "";
     const says = odd === odd.toUpperCase() ? (tc.filament_type || [])[i] : colourWord(rgba);   // materials come back upper case, colours lower
     const dry = sp && !odd ? dryness(sp, (tc.filament_type || [])[i]) : null;
