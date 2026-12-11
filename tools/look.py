@@ -49,7 +49,10 @@ def openscad():
 
 
 def run(args):
-    r = subprocess.run([openscad()] + args, capture_output=True, text=True)
+    # A headless Linux box (Workshop's CT 2402) has no X server, and OpenSCAD 2021 needs one to draw a PNG (11 Dec: every
+    # design's picture failed with "Can't create OpenGL OffscreenView"); xvfb-run gives it a virtual screen.
+    xvfb = shutil.which("xvfb-run") if sys.platform.startswith("linux") and not os.environ.get("DISPLAY") else None
+    r = subprocess.run(([xvfb, "-a"] if xvfb else []) + [openscad()] + args, capture_output=True, text=True)
     if r.returncode:
         sys.exit("OpenSCAD failed: " + (r.stderr or r.stdout)[-800:])
     return r.stderr

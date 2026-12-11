@@ -36,3 +36,9 @@ assert w.time_left(r, at40 + 5, 7200) == w.time_left(r, at40, 7200)    # between
 assert w.time_left(r, 0, 600) is None                                   # nothing done yet: too early to scale
 assert w.time_left({"remain": []}, 10, 600) is None and w.time_left(None, 10, 600) is None
 print("tool change count check passed")
+# keyed: paced from the first call that sees the slicer clock moving, so prep time before layer 1 never counts (10 Dec)
+r2 = {"remain": [[0, 300], [10, 290], [20, 270]]}
+assert w.time_left(r2, 5, 1500, key="a") is None                       # clock not moving yet: nothing to say
+assert w.time_left(r2, 12, 1500, key="a") == 290 * 60.0                # first sighting, 25 min of prep in print_duration: slicer minutes
+assert w.time_left(r2, 25, 1500 + 20 * 60, key="a") == 270 * 1200 / 20 # 20 slicer min took 20 real min: 270 min left, prep ignored
+

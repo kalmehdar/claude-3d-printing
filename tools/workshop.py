@@ -2797,10 +2797,16 @@ def tool_changes(file, read=None):
     return out
 
 
-def time_left(tc, pos, duration):
+_pace = {}   # job key -> (print_duration, slicer minutes left) when the slicer's clock was first seen moving
+
+
+def time_left(tc, pos, duration, key=None):
     """Seconds left, from the slicer's M73 minutes-left at the printer's file position, scaled by how much slower than
     the slicer this print has really run so far. Bytes are not time: on the 24 Nov hoodie, 79% of the file was read but
-    the slicer had 28% of its time still to go. None until 15 slicer minutes are done (too early to scale)."""
+    the slicer had 28% of its time still to go. Without a key: None until 15 slicer minutes are done (too early to scale).
+    With a key (the job's file name): paced from the first call that sees the slicer's clock moving, because
+    print_duration starts at the load purge and loading and bed probing read as slow printing (10 Dec: 12 h shown for a
+    5 h print); until 10 slicer minutes have been watched, the slicer's own minutes left."""
     r = (tc or {}).get("remain") or []
     if not r or not duration:
         return None
@@ -2809,8 +2815,16 @@ def time_left(tc, pos, duration):
         if at > pos:
             break
         now = m
-    done = r[0][1] - now
-    return now * duration / done if done >= 15 else None
+    if key is None:
+        done = r[0][1] - now
+        return now * duration / done if done >= 15 else None
+    if now >= r[0][1]:
+        return None
+    if key not in _pace:
+        _pace.clear()   # ponytail: one job at a time on one printer; a dict per printer if Workshop ever drives two
+        _pace[key] = (duration, now)
+    d0, r0 = _pace[key]
+    return now * (duration - d0) / (r0 - now) if r0 - now >= 10 else now * 60.0
 
 
 _toolpath = {}
