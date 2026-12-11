@@ -519,6 +519,38 @@ def actor(handler):
     return who or "someone"
 
 
+def update_dirs():
+    """The git checkouts Workshop runs from: its own code, and the repo holding its profiles and bench."""
+    out = []
+    for p in [REPO, CFG.get("profile") or "", *(CFG.get("benches") or [])]:
+        d = p if os.path.isdir(p) else os.path.dirname(p)
+        if not d or not os.path.isdir(d):
+            continue
+        r = subprocess.run(["git", "-C", d, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+        if r.returncode == 0 and r.stdout.strip() not in out:
+            out.append(r.stdout.strip())
+    return out
+
+
+def self_update():
+    """Bring every checkout up to its GitHub main (fast-forward only: reviewed, merged code and nothing else).
+    [{dir, branch, old, new, error}]; a checkout on another branch is left alone and said so."""
+    git = lambda d, *a: subprocess.run(["git", "-C", d, *a], capture_output=True, text=True, timeout=120)
+    out = []
+    for d in update_dirs():
+        branch, old = git(d, "branch", "--show-current").stdout.strip(), git(d, "rev-parse", "--short", "HEAD").stdout.strip()
+        row = {"dir": d, "branch": branch, "old": old, "new": old}
+        if branch != "main":
+            row["error"] = f"on branch {branch or 'none'}, not main: left as it is"
+        else:
+            r = git(d, "pull", "-q", "--ff-only", "origin", "main")
+            row["new"] = git(d, "rev-parse", "--short", "HEAD").stdout.strip()
+            if r.returncode:
+                row["error"] = (r.stderr or r.stdout).strip()[-300:]
+        out.append(row)
+    return out
+
+
 def record(what, detail="", who="someone", via="Workshop"):
     import printer
     printer.record(what, detail, who=who, via=via)
@@ -4492,6 +4524,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             files = {j.get("job_id"): j.get("filename") for j in jobs}
             record("put the queue in a new order: " + ", ".join(re.sub(r"\.gcode$", "", files.get(i) or i) for i in order), "", who=actor(self))
             return self.send(200, {"order": order})
+        if p == "/api/update" and self.command == "POST":   # pull merged main into both checkouts, then restart (Khalid, 11 Dec:
+            # Mohamed's Claude had no way to put a merged change live; he has no shell on the box). Idle printer only.
+            try:
+                st = _get("/printer/objects/query?print_stats", timeout=5)["status"]["print_stats"].get("state")
+                qs = _get("/server/job_queue/status", timeout=5).get("queue_state")
+            except OSError as e:
+                return self.send(502, {"error": str(e)})
+            if st in ("printing", "paused") or qs in ("ready", "loading") or BED_LOCK.locked():
+                return self.send(409, {"error": f"the printer is busy ({st}, queue {qs}): update once it is idle, so a restart never drops a print's photos or bed move"})
+            rows = self_update()
+            changed = [r for r in rows if r["new"] != r["old"]]
+            record("updated Workshop" if changed else "checked for a Workshop update: already current",
+                   "; ".join(f"{os.path.basename(r['dir'])} {r['old']}->{r['new']}" + (f" ({r['error']})" if r.get("error") else "") for r in rows), who=actor(self))
+            self.send(200, {"repos": rows, "restarting": bool(changed)})
+            if changed:   # systemd (Restart=always) starts the new code a few seconds later
+                _threading.Timer(1.5, os._exit, (0,)).start()
+            return
         if p == "/api/queue-who":   # who added each queued job, from the activity log
             import printer
             try:
