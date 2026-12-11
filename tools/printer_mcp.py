@@ -82,7 +82,7 @@ def t_status(_):
             pos = (mr("GET", "/printer/objects/query?virtual_sdcard=file_position")["status"].get("virtual_sdcard") or {}).get("file_position") or 0
             if ps["state"] == "printing":
                 import workshop
-                left = workshop.time_left(tc, pos, ps.get("print_duration"))
+                left = workshop.time_left(tc, pos, ps.get("print_duration"), key=ps["filename"])
             if tc.get("total"):
                 lines.append(f'Tool change {sum(o < pos for o in tc["offsets"])} of {tc["total"]}'
                              + (f'; about {tc["tower_g"]:g} g into the prime tower (purges and tower)' if tc.get("tower_g") else ""))
