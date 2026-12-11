@@ -74,6 +74,9 @@ INSIDE_FLOW = {"set_other_flow_ratios": "1", "inner_wall_flow_ratio": "1.05", "s
 # skin sagged between 15% infill lines and streaked under ironing. A minimum, so presets with more top layers keep them;
 # --set top_shell_thickness=... still wins (a project's own settings never carry it, see CARRY).
 SKIN = {"top_shell_thickness": "1.6"}
+# Brims came off welded at the profile's 0.1 mm gap and left a lip to cut round every letter (Khalid, 11 Dec, the large
+# olive Yusuf). 0.2 mm still holds the brim to the plate but snaps off clean; --set brim_object_gap=... still wins.
+BRIM = {"brim_object_gap": "0.2"}
 # Ironing switched on by hand used to get the profile's untested 10% flow at 0.15 mm (the streaky olive Yusuf, 11 Dec).
 # Now it gets the tested values unless any ironing value is chosen: 0.12 mm layers or finer, the 11 Dec round 2 winner
 # (eSUN PLA+, Khalid: tile 4, the only even top; 40% and 0.1 mm still showed diagonal lines, 40% at 0.08 showed the
@@ -654,7 +657,7 @@ def slice_(models, printer, preset="standard", material="", sets=(), out=None, t
             sys.exit(f"no preset {preset!r}: {', '.join(PRESETS)}")
         keys = set(machine) | set(process) | {k for d in fil_data for k in d}
         asked = parse_sets(sets, keys | PRESET_KEYS)
-        overrides = {**SKIN, **PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
+        overrides = {**SKIN, **BRIM, **PRESETS[preset], **{k: v for k, v in carried.items() if k in keys | PRESET_KEYS}, **asked}
         overrides.update(ironing_defaults(overrides, process))
         if overrides.get("alternate_extra_wall") == "1" and overrides.get("sparse_infill_pattern", process.get("sparse_infill_pattern")) == "lightning":
             overrides["alternate_extra_wall"] = "0"   # Orca: the extra wall breaks with lightning infill
