@@ -54,7 +54,7 @@ async function loadQueue() {
           ["Filament", m.filament_weight_total ? Math.round(m.filament_weight_total) + " g" + (cost(m.filament_weight_total, m.filament_type) ? " · " + cost(m.filament_weight_total, m.filament_type) : "") : ""],
           ["Material", esc(mats(m.filament_type))], ["Layer height", m.layer_height ? m.layer_height + " mm" : ""], ["Height", m.object_height ? Math.round(m.object_height) + " mm" : ""],
           ["Added", day(j.time_added) + (qwho[j.job_id] ? " by " + esc(qwho[j.job_id]) : "")]]),
-        acts: `${i ? `<button class="btn sm" data-jump="${esc(j.job_id)}">Print next</button>` : ""}${remOf(j.job_id) ? `<button class="btn sm ghost" data-unremind="${esc(j.job_id)}">Cancel reminder</button>` : `<button class="btn sm" data-remind="${esc(j.job_id)}" data-file="${esc(j.filename)}">Remind me</button>`}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Remove</button>`}); }).join("")
+        acts: `${i ? `<button class="btn sm" data-mv="${i}" data-by="-1" title="Move up one place">Up</button>` : ""}${i < S.queue.length - 1 ? `<button class="btn sm" data-mv="${i}" data-by="1" title="Move down one place">Down</button>` : ""}${i > 1 ? `<button class="btn sm" data-jump="${esc(j.job_id)}">Print next</button>` : ""}${remOf(j.job_id) ? `<button class="btn sm ghost" data-unremind="${esc(j.job_id)}">Cancel reminder</button>` : `<button class="btn sm" data-remind="${esc(j.job_id)}" data-file="${esc(j.filename)}">Remind me</button>`}<button class="btn sm" data-prev="${esc(j.filename)}">Preview</button><button class="btn sm danger" data-rm="${esc(j.job_id)}">Drop</button>`}); }).join("")
       : `<div class="empty">Nothing waiting. Add jobs from <a href="#files" onclick="go('files');return false">Files</a> or <a href="#designs" onclick="go('designs');return false">Designs</a>.</div>`;
   } catch (e) { toast(e.message, true); }
 }
@@ -66,7 +66,11 @@ $("#qList").addEventListener("click", async e => {
   if (b.dataset.jump) {   // Moonraker's jump moves one job to the front by its id: a stale page gets an error, never a lost or repeated job
     try { await post(M("/server/job_queue/jump?job_id=" + enc(b.dataset.jump))); toast("Prints next"); } catch (err) { toast(err.message, true); }
     return loadQueue(); }
-  if (b.dataset.rm) { try { await api(M("/server/job_queue/job?job_ids=" + enc(b.dataset.rm)), {method: "DELETE"}); toast("Removed from queue"); loadQueue(); } catch (err) { toast(err.message, true); } }
+  if (b.dataset.mv) {   // swap with the neighbour; the server checks the page saw the queue as it is now
+    const i = +b.dataset.mv, k = i + +b.dataset.by, ids = S.queue.map(j => j.job_id); [ids[i], ids[k]] = [ids[k], ids[i]];
+    try { await post("/api/queue-order", {order: ids}); toast("Queue order changed"); } catch (err) { toast(err.message, true); }
+    return loadQueue(); }
+  if (b.dataset.rm) { try { await api(M("/server/job_queue/job?job_ids=" + enc(b.dataset.rm)), {method: "DELETE"}); toast("Dropped from the queue"); loadQueue(); } catch (err) { toast(err.message, true); } }
 });
 $("#qStart").onclick = () => bedCheck(null, true);
 $("#qPause").onclick = async () => { try { await post(M("/server/job_queue/pause")); toast("Queue on hold"); loadQueue(); } catch (e) { toast(e.message, true); } };
