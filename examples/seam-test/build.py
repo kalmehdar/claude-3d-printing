@@ -23,17 +23,18 @@ ROUND2 = {
 VARIANTS = ROUND2
 
 
-def build(out, stl_dir, extruder=1):
+def build(out, stl_dir, extruder=1, name="seam", spots=None):
+    """spots: {n: (x, y)} bed position of each numbered object (default a row of four at 34 mm)."""
     objs, items, cfg = [], [], []
     for n, settings in VARIANTS.items():
-        vs, ts = make_3mf.read_stl(os.path.join(stl_dir, f"seam{n}.stl"))
+        vs, ts = make_3mf.read_stl(os.path.join(stl_dir, f"{name}{n}.stl"))
         vx = "".join(f'<vertex x="{v[0]:.4f}" y="{v[1]:.4f}" z="{v[2]:.4f}"/>' for v in vs)
         tx = "".join(f'<triangle v1="{t[0]}" v2="{t[1]}" v3="{t[2]}"/>' for t in ts)
         objs.append(f'<object id="{n}" p:UUID="{uuid.uuid4()}" type="model"><mesh><vertices>{vx}</vertices><triangles>{tx}</triangles></mesh></object>')
-        x, y = 135 + (n - 2.5) * 34, 135
+        x, y = spots[n] if spots else (135 + (n - 2.5) * 34, 135)
         items.append(f'<item objectid="{n}" p:UUID="{uuid.uuid4()}" transform="1 0 0 0 1 0 0 0 1 {x} {y} 0" printable="1"/>')
-        meta = "".join(f'\n    <metadata key="{k}" value="{v}"/>' for k, v in {"name": f"seam {n}", "extruder": extruder, **settings}.items())
-        cfg.append(f'  <object id="{n}">{meta}\n    <part id="{n}" subtype="normal_part"><metadata key="name" value="seam {n}"/></part>\n  </object>')
+        meta = "".join(f'\n    <metadata key="{k}" value="{v}"/>' for k, v in {"name": f"{name} {n}", "extruder": extruder, **settings}.items())
+        cfg.append(f'  <object id="{n}">{meta}\n    <part id="{n}" subtype="normal_part"><metadata key="name" value="{name} {n}"/></part>\n  </object>')
     model = ('<?xml version="1.0" encoding="UTF-8"?>\n<model unit="millimeter" xml:lang="en-US" '
              'xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02" '
              'xmlns:p="http://schemas.microsoft.com/3dmanufacturing/production/2015/06" requiredextensions="p">\n'
