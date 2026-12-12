@@ -1,3 +1,5 @@
+> **Archived 12 Dec 2026.** Development continues privately; this copy is kept read-only for reference.
+
 # Claude 3D printing
 
 [![MIT licence](https://img.shields.io/badge/licence-MIT-informational)](LICENSE)
